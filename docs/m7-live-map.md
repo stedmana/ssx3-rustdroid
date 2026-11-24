@@ -224,3 +224,58 @@ cargo run --release -p ssx3-rustdroid --example map_preview -- racemap.txt out/ 
 
 writes `map-<frame>-<view>-<style>.png` (the Smooth style through a CPU
 port of the overlay shader, blended in sRGB).
+
+## 3. Testing
+
+### Emulator (overlay display)
+
+`settings put global overlay_display_devices 1240x1080/369` gives the AVD a
+1240x1080 `FLAG_PRESENTATION` display (logical id 2, or 3 after re-adding;
+screenshot it with `screencap -d <SurfaceFlinger virtual display id>` from
+`dumpsys SurfaceFlinger --displays`, tap it with `input -d <logical id>`).
+`SSX3_EVENT=BRA2`/`CRA3`, `SSX3_RIDER=moby` and the reference input in
+`settings.cfg` boot straight into a race; the companion switched to the map
+at the countdown, the VIEW, STYLE, PAD and pause buttons and the pad's MAP
+chip all worked, and the second course (Ruthless Ridge) drew correctly.
+The emulator presents the second surface slowly (about 7 ms per present
+through gfxstream) and runs the game at 10-15 fps, so it is only good for
+looks.
+
+### AYN Thor (bottom screen, display 4, 1240x1080 landscape surface)
+
+Metro City with the reference input, `RUSTDROID_STATS=1`, about 100 s per
+run (2026-11-24, stock Adreno driver):
+
+| Run | fps | frame p95 | over 20 ms | game p95 |
+| --- | --- | --- | --- | --- |
+| Race map (Smooth, then Pixel) | 60.0 | 18.0-18.7 ms | 0-1 per 5 s | 8.5-9.7 ms |
+| `RUSTDROID_COMPANION=pad` | 60.0 | 18.0-18.8 ms | 0-1 per 5 s | 6.4-8.4 ms |
+
+Per map frame (30 per second, on the engine thread): reading the race
+0.02 ms, drawing 0.10 ms (Smooth: about 1,000 quads) or 0.5-0.8 ms (Pixel:
+the CPU raster), presenting 0.55-0.85 ms (Mailbox). That is about 2-4 % of
+the engine thread at 30 Hz; the game holds 60 fps either way. (The game-time
+spread between the two runs is the race diverging, not the map: the map's
+time is outside `game_ms`.)
+
+The headless reference race with the probe reading every frame's worth of
+data keeps the reference RAM (`7dcd9480...6ab87a65`): the map never writes
+guest memory.
+
+## 4. Limitations and next steps
+
+- Markers are coloured discs with the place (or initial); character
+  portraits (the game's own HUD icons) would read better, as in Mario Kart.
+- The Smooth style's text is the 5x7 pixel font; a proper UI font (an SDF
+  atlas) would look more polished.
+- Metro City's start is a web of CPU racing lines through the streets; they
+  are drawn thin and muted, but the follow view is busy there. A length or
+  usage filter could drop the minor ones.
+- The follow view's zoom is fixed (about 200 m ahead); it could zoom out
+  with speed or in the air.
+- Present on a helper thread if a device presents the second surface
+  slowly (the emulator does); on the Thor it is under 1 ms.
+- Trajectory outlines (`files/maps/<CODE>.trail`) are only used when a
+  course has no path file; every event tried has one, so they are untested
+  on a real course.
+- Player 2 (split screen) is not marked separately.
