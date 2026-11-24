@@ -1,0 +1,25 @@
+# Build output
+/target/
+**/build/
+.gradle/
+local.properties
+*.apk
+*.aab
+*.so
+!**/src/**/*.so.keep
+
+# Game material: never commit (see ssx3/README.md)
+*.iso
+*.7z
+*.pack
+/data/
+/dist/
+dumps/
+*.ps2
+saves/
+
+# Editors
+.idea/
+.vscode/
+*.iml
+.DS_Store
