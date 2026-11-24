@@ -92,17 +92,21 @@ impl Settings {
 /// Engine settings whose default the app changes (below `settings.cfg`, so
 /// the file overrides them; an empty value there restores the engine's).
 ///
-/// - `SSX3_GPU_VU_SKIP=mat1,mat2`: the Bezier terrain's VU1 programs run on
-///   the CPU (the renderer's VU threads) instead of as GPU vertex programs.
-///   On the Adreno 740 the GPU programs (`vs_bezier`) kept the GPU 97% busy
-///   at its top clock and the Metro City race at 27–47 fps; on the CPU the
-///   race holds 60 fps with the GPU half idle, for about half a mid core
-///   (`docs/m5-performance.md`). The other programs stay on the GPU.
-pub const APP_DEFAULTS: &[(&str, &str)] = &[("SSX3_GPU_VU_SKIP", "mat1,mat2")];
+/// None at the moment. Until M7 this held `SSX3_GPU_VU_SKIP=mat1,mat2` (the
+/// Bezier terrain's VU1 programs on the CPU: their GPU vertex shader kept
+/// the Adreno 740 saturated, `docs/m5-performance.md`). With the engine's
+/// Bezier compute prepass (patch 0003) the GPU path is faster and lighter on
+/// the CPU, so the engine's default (everything on the GPU) is the app's
+/// again (`docs/m7-gpu-bezier-alloc.md`).
+pub const APP_DEFAULTS: &[(&str, &str)] = &[];
 
 /// Add [`APP_DEFAULTS`] to the settings' defaults (keeping any already set).
 pub fn app_defaults(s: &mut Settings) {
-    for (k, v) in APP_DEFAULTS {
+    add_defaults(s, APP_DEFAULTS);
+}
+
+fn add_defaults(s: &mut Settings, defaults: &[(&str, &str)]) {
+    for (k, v) in defaults {
         s.defaults()
             .entry(k.to_string())
             .or_insert_with(|| v.to_string());
@@ -312,6 +316,7 @@ mod tests {
 
     #[test]
     fn app_defaults_sit_below_the_file() {
+        let app_defaults = |s: &mut Settings| add_defaults(s, &[("SSX3_GPU_VU_SKIP", "mat1,mat2")]);
         let mut s = Settings::from_text("");
         app_defaults(&mut s);
         assert_eq!(s.get("SSX3_GPU_VU_SKIP").as_deref(), Some("mat1,mat2"));
