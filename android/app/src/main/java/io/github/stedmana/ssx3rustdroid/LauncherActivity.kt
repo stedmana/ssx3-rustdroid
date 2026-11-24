@@ -31,6 +31,7 @@ import java.io.File
  *   files folder (`scripts/push-iso.sh`) or the development paths still
  *   work, as before. No storage permission is ever asked for.
  * - **Settings**: [SettingsActivity] (`settings.cfg`).
+ * - **Texture packs**: [TexturePacksActivity] ([TexturePacks]).
  * - **Saves**: export and import of the memory card ([SaveTransfer]).
  *
  * The app creates its external files folder itself (`getExternalFilesDir`):
@@ -106,6 +107,7 @@ class LauncherActivity : Activity() {
         )
         val more = row()
         more.addView(button(getString(R.string.settings)) { startActivity(Intent(this, SettingsActivity::class.java)) })
+        more.addView(button(getString(R.string.texture_packs)) { startActivity(Intent(this, TexturePacksActivity::class.java)) })
         more.addView(button(getString(R.string.export_saves)) { exportSaves() })
         more.addView(button(getString(R.string.import_saves)) { importSaves() })
         column.addView(more)
@@ -351,6 +353,8 @@ class LauncherActivity : Activity() {
 
     /** Start the game, or bring the running one forward (SsxActivity is singleTask). */
     private fun startGame() {
+        // Packs copied in over USB since the packs screen was last open.
+        TexturePacks.sync(this)
         val i = Intent(this, SsxActivity::class.java)
         (source() as? Source.InPlace)?.let { i.putExtra(GameHost.EXTRA_DISC_URI, it.disc.uri.toString()) }
         startActivity(i)

@@ -58,9 +58,14 @@ file. The settings screen offers these:
 | `SSX3_SNOW` | Snow sparkle | unset = off, `1` | |
 | `SSX3_SHADOWS` | Real-time lighting | unset = off, `1` | Experimental and expensive. |
 | `SSX3_LOD_BIAS` | Texture sharpness | unset = 0, `0.5`, `-0.5`, `-1` | |
-| `SSX3_TEX_REPLACE` | Texture pack folder | unset = `textures/replace` in the data folder (`/sdcard/Android/data/<package>/files`), `0` = off, or a path | |
+| `SSX3_TEX_REPLACE` | Texture packs (own screen) | unset = `textures/replace` in the data folder (`/sdcard/Android/data/<package>/files`), `0` = off, or folders separated by `:` (the first wins) | **Written by the Texture packs screen** ([m7-texture-packs.md](m7-texture-packs.md)): the enabled packs in their order, `0` when none is on or packs are off. A hand edit is replaced at the next change on that screen or the next Play. |
+| `SSX3_TEX_REPLACE_MAX` | Texture packs → Largest texture size | unset = any, `2048`, `1024`, `512` | Replacements larger than this are scaled down when loaded (their own smaller mip levels where a DDS has them). |
+| `SSX3_TEX_REPLACE_ASYNC` | Texture packs → Loading | unset = in the background, `0` = right away | Background: worker threads load replacements, the original texture shows until then. |
+| `SSX3_TEX_DUMP` | Texture packs → Dump textures | unset = off, a folder | The screen sets `<data folder>/textures/dump` (reachable over USB). `1` would dump to the internal save folder. |
+| `SSX3_TEX_DUMP_NAMES` | Texture packs → Dump textures | unset = ssx3 names, `pcsx2`, `both` | PCSX2 names: files PCSX2 also loads (GS alpha, 0x80 = opaque). |
 
-Not offered on the screen, but useful in the file: `SSX3_ISO` (an image path;
+Not offered on the screen, but useful in the file: `SSX3_TEX_LOG=1` (each
+texture's names and replacement in logcat), `SSX3_ISO` (an image path;
 ignored while a picked image is read in place), `SSX3_MEMCARD`, `SSX3_AUDIO`
 (`0` = no sound; the app uses `pull` by default), `SSX3_FAST_MATH`,
 `SSX3_RENDER_SIZE`, `SSX3_RENDER_SCALE`, the debug switches.

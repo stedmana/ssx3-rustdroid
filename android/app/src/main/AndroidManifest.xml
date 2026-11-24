@@ -62,6 +62,12 @@
             android:exported="false"
             android:label="@string/settings" />
 
+        <!-- Texture packs: import, order, enable, delete (TexturePacks). -->
+        <activity
+            android:name=".TexturePacksActivity"
+            android:exported="false"
+            android:label="@string/texture_packs" />
+
         <!-- Keeps the app alive while it copies a disc image (DiscCopier). -->
         <service
             android:name=".CopyService"
