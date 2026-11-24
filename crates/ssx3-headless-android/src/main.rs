@@ -33,6 +33,7 @@
 
 mod options;
 mod png;
+mod racemap;
 mod run;
 mod script;
 

@@ -1,0 +1,9 @@
+[package]
+name = "ssx3-racemap"
+description = "The live race map's data: riders and the course's paths read (never written) from SSX 3's guest RAM, the course's shape for a top-down map, and trajectory outlines for courses without paths."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]

@@ -1451,6 +1451,7 @@ name = "ssx3-headless-android"
 version = "0.1.0"
 dependencies = [
  "ssx3-engine",
+ "ssx3-racemap",
 ]
 
 [[package]]
@@ -1505,6 +1506,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx3-racemap"
+version = "0.1.0"
+
+[[package]]
 name = "ssx3-render"
 version = "0.1.0"
 dependencies = [
@@ -1523,6 +1528,7 @@ dependencies = [
  "log",
  "ndk",
  "ssx3-engine",
+ "ssx3-racemap",
  "wgpu",
 ]
 
