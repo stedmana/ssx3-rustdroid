@@ -24,7 +24,12 @@ impl Options {
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(PathBuf::from));
-        Self::parse(&args, |k| std::env::var(k).ok(), exe_dir, cfg!(target_os = "android"))
+        Self::parse(
+            &args,
+            |k| std::env::var(k).ok(),
+            exe_dir,
+            cfg!(target_os = "android"),
+        )
     }
 
     /// `env` looks up a variable; `exe_dir` is the executable's folder;

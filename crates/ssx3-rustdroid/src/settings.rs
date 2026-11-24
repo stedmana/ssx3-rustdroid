@@ -198,7 +198,8 @@ mod tests {
         let mut s = Settings::from_text(
             "# comment\n SSX3_AO = 0 \nSSX3_ISO=\"/x/y z.iso\"\nSSX3_SKIP_MOVIES=\nnonsense\n",
         );
-        s.defaults().insert("SSX3_ISO".into(), "/default.iso".into());
+        s.defaults()
+            .insert("SSX3_ISO".into(), "/default.iso".into());
         s.defaults().insert("SSX3_SKIP_MOVIES".into(), "1".into());
         s.defaults().insert("SSX3_BLOOM".into(), "0".into());
         assert_eq!(s.get("SSX3_AO").as_deref(), Some("0"));

@@ -53,11 +53,31 @@ mod tests {
         assert_eq!(
             s,
             [
-                Press { at: 300, bits: 0x4000, len: 10, pad: 0 },
-                Press { at: 400, bits: 0x0008, len: 6, pad: 0 },
-                Press { at: 500, bits: 0x0008, len: 8, pad: 1 },
+                Press {
+                    at: 300,
+                    bits: 0x4000,
+                    len: 10,
+                    pad: 0
+                },
+                Press {
+                    at: 400,
+                    bits: 0x0008,
+                    len: 6,
+                    pad: 0
+                },
+                Press {
+                    at: 500,
+                    bits: 0x0008,
+                    len: 8,
+                    pad: 1
+                },
                 // Pad 7 wraps like the desktop's `(n - 1) & 1`.
-                Press { at: 600, bits: 0x0010, len: 2, pad: 0 },
+                Press {
+                    at: 600,
+                    bits: 0x0010,
+                    len: 2,
+                    pad: 0
+                },
             ]
         );
         assert!(parse("").is_empty());
