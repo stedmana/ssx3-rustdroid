@@ -109,7 +109,9 @@ impl Presenter {
         let surface = unsafe {
             ctx.instance
                 .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                    raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+                    raw_display_handle: Some(
+                        RawDisplayHandle::Android(AndroidDisplayHandle::new()),
+                    ),
                     raw_window_handle,
                 })
         }
@@ -133,7 +135,12 @@ impl Presenter {
         let srgb = caps.formats.iter().copied().find(|f| f.is_srgb());
         let format = srgb
             .filter(|_| !views)
-            .or_else(|| caps.formats.iter().copied().find(|f| f.add_srgb_suffix() != *f))
+            .or_else(|| {
+                caps.formats
+                    .iter()
+                    .copied()
+                    .find(|f| f.add_srgb_suffix() != *f)
+            })
             .or(srgb)
             .or_else(|| caps.formats.first().copied())
             .ok_or("the surface has no formats")?;
@@ -258,7 +265,8 @@ impl Presenter {
         quads: &[Quad],
     ) -> Result<(), Skipped> {
         let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.device, &self.config);
                 return Err(Skipped::Reconfigured);
@@ -288,7 +296,8 @@ impl Presenter {
             })
         });
         let (sw, sh) = (self.config.width, self.config.height);
-        self.painter.prepare(&self.device, &self.queue, quads, sw, sh);
+        self.painter
+            .prepare(&self.device, &self.queue, quads, sw, sh);
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

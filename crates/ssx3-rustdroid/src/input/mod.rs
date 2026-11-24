@@ -137,8 +137,16 @@ impl Controls {
 /// Each stick (`[rx, ry]`, `[lx, ly]`) from `first` unless it is centred
 /// there, else from `second`.
 pub fn merge_sticks(first: [u8; 4], second: [u8; 4]) -> [u8; 4] {
-    let right = if first[..2] != CENTRED[..2] { &first } else { &second };
-    let left = if first[2..] != CENTRED[2..] { &first } else { &second };
+    let right = if first[..2] != CENTRED[..2] {
+        &first
+    } else {
+        &second
+    };
+    let left = if first[2..] != CENTRED[2..] {
+        &first
+    } else {
+        &second
+    };
     [right[0], right[1], left[2], left[3]]
 }
 

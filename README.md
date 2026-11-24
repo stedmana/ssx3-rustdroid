@@ -1,14 +1,242 @@
 # ssx3-rustdroid
 
-An Android front end for [ssx3-decomp](https://github.com/andersfischernielsen/ssx3-decomp),
-the native Rust port of SSX 3 (PS2). The game runs as `ssx3-engine`
-(the `ssx3/` submodule), wrapped in a thin Rust + Kotlin Android shell: Vulkan via wgpu,
-widescreen through the game's own projection, controllers, touch, and AYN Thor dual-screen
-support planned.
+**SSX 3, running natively on Android.** An Android front end for
+[ssx3-decomp](https://github.com/andersfischernielsen/ssx3-decomp), the native
+Rust port of SSX 3 (PlayStation 2). No emulator: the game's code was
+statically recompiled to Rust and runs as a library (`ssx3-engine`), with a
+native renderer and native sound. This repository adds the Android shell
+around it: a Rust `NativeActivity` library and a small Kotlin launcher.
 
-> SSX 3 is © Electronic Arts. This repository contains **no game data and no game code**.
-> The generated code in `ssx3/generated/` comes from **your own disc** (`ssx3/tools/setup.py`),
-> and any APK built from it contains code translated from the game: it is for your own
-> device only and must never be shared.
+- **Widescreen** through the game's own projection, any resolution, adjustable
+  field of view, optional modern graphics (FXAA, ambient occlusion, bloom).
+- **Vulkan** through wgpu (Vulkan 1.1 is required; GLES cannot run the renderer).
+- **Controllers**: any Android gamepad, buttons mapped by position; keyboards too.
+- **Touch controls** drawn on top of the game when no controller is in use.
+- **AYN Thor dual screen**: the touch pad moves to the bottom screen, so the
+  game keeps the whole top screen.
+- **Disc import**: pick your disc image in the app; it is checked (SSX 3 USA,
+  `SLUS-20772`) and played in place or copied into app storage.
+- Saves on the PS2 memory card, with export and import; a settings screen;
+  60 or 120 Hz game rate with display-rate matching.
 
-Status: early bring-up. See [`docs/PLAN.md`](docs/PLAN.md).
+> **Legal.** SSX 3 is © Electronic Arts; "SSX" is an EA trademark. This project
+> is not affiliated with or endorsed by EA. **This repository contains no game
+> data and no game code**, and its CI enforces that. You need your own copy of
+> SSX 3 (USA). Everything made from your disc is for your own use only:
+> the translated code in `ssx3/generated/`, the native library, and **every
+> APK you build (it contains code translated from the game). Never share,
+> upload or publish an APK of this app, or the generated code.** The same
+> rules as ssx3-decomp apply ([its README](https://github.com/andersfischernielsen/ssx3-decomp#readme)).
+
+## Requirements
+
+**To play**
+- Android 10 or newer (API 29), 64-bit ARM (`arm64-v8a`).
+- Vulkan 1.1. In practice a recent Snapdragon, Dimensity, Exynos or Tensor.
+- About 600 MB of free RAM while playing. The disc image is about 3 GB; it can
+  stay where it is (for example in Downloads) or be copied into the app.
+- Tested on the **AYN Thor** (Snapdragon 8 Gen 2, Adreno 740, Android 13) and
+  on the **Android emulator** (x86_64, API 35, Vulkan through gfxstream).
+  Other devices should work but are untested; reports are welcome.
+
+**To build** (once per update, on a PC)
+- Your **SSX 3 (USA)** disc image (`SLUS-20772`, Redump "SSX 3 (USA)", about
+  3 GB), made from a disc you own. Other regions are not supported.
+- Windows 10/11, Linux or macOS, about 25 GB of free disk (the generated game
+  code and one Android build), 16 GB of RAM recommended.
+- The toolchains below. The build script checks every one of them and says
+  what to install.
+
+## Building
+
+### 1. Install the tools
+
+| Tool | How |
+| --- | --- |
+| **Rust** (stable) | [rustup.rs](https://rustup.rs), then `rustup target add aarch64-linux-android` (and `x86_64-linux-android` for the emulator) |
+| **cargo-ndk** | `cargo install cargo-ndk` |
+| **Android SDK + NDK** | [Android Studio](https://developer.android.com/studio) (SDK Manager), or the command-line tools: `sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370" "platform-tools"` |
+| **JDK 17+** | Android Studio's bundled one (`<Android Studio>/jbr`) or [Temurin 21](https://adoptium.net) |
+| **Python 3.8+** | [python.org](https://www.python.org/downloads/) or your package manager |
+
+Per platform:
+- **Windows**: [Git for Windows](https://git-scm.com/download/win) (the scripts
+  run in Git Bash) and the Visual Studio C++ Build Tools ("Desktop development
+  with C++"; rustup offers them). Not WSL.
+- **Linux**: `build-essential pkg-config libasound2-dev libudev-dev` (Debian/Ubuntu
+  names; the game's code generator is built for your PC first).
+- **macOS**: Xcode command-line tools (`xcode-select --install`).
+
+The script finds the SDK in its default place (`%LOCALAPPDATA%\Android\Sdk`,
+`~/Library/Android/sdk`, `~/Android/Sdk`) or through `ANDROID_HOME`, and the
+JDK through `JAVA_HOME` or `PATH`. Paths for your machine can go in
+`~/.ssx3-rustdroid/env.sh` (see [`scripts/common.sh`](scripts/common.sh)), for
+example `export CARGO_TARGET_DIR=/a/disk/with/space`.
+
+### 2. Build
+
+```sh
+git clone --recurse-submodules https://github.com/stedmana/ssx3-rustdroid
+cd ssx3-rustdroid
+scripts/build-apk.sh --iso "/path/to/SSX 3 (USA).iso"
+```
+
+On Windows, run that in Git Bash, or from PowerShell:
+`.\scripts\build-apk.ps1 --iso "D:\Games\SSX 3 (USA).iso"`.
+
+[`scripts/build-apk.sh`](scripts/build-apk.sh) does everything, and running it
+again only redoes what changed:
+
+1. checks the tools (`--check` stops after that);
+2. fetches the `ssx3` submodule (ssx3-decomp) if needed;
+3. translates the game from your disc into `ssx3/generated/` with
+   `ssx3/tools/setup.py` (it verifies the executable's SHA-256; a few
+   minutes; skipped when already done for the current ssx3-decomp commit);
+4. applies this repository's engine patches ([`patches/`](patches/README.md));
+5. builds the native library (5 minutes on a fast desktop, 20+ on a laptop);
+6. builds a **release APK signed with your own key** and checks it (16 KB page
+   alignment of the native library and the APK, the signature).
+
+The APK lands in `dist/ssx3-rustdroid-<version>-arm64-v8a.apk`. Options:
+`--install` (installs it over adb, `--serial S` picks the device), `--push-iso`
+(copies the disc image to the device), `--abi x86_64` (the emulator), `--debug`,
+`--help` for the rest.
+
+**Your signing key.** The first run creates `~/.ssx3-rustdroid/release.keystore`
+and `signing.properties` (its password). **Back up that folder.** Android only
+updates an app with an APK signed by the same key: without it you have to
+uninstall, which deletes your saves unless you exported them first. (A debug
+build, `--debug` or Android Studio's, is signed with a different key: switching
+between debug and release also needs an uninstall.)
+
+### Updating
+
+```sh
+git pull
+scripts/build-apk.sh --update-submodule --install
+```
+
+`--update-submodule` moves `ssx3/` to the commit this checkout expects
+(taking the patches out first); the script then translates the game again,
+since the recompiler may have changed (it needs `--iso` or `SSX3_ISO` for that).
+
+## First run
+
+1. Open **SSX 3 Rustdroid** and tap **Choose disc image…**. Pick your
+   `SSX 3 (USA).iso` (in Downloads, on an SD card, anywhere the system file
+   picker reaches). The app checks it: a wrong region, a bad dump or a
+   non-ISO file is refused with the reason.
+2. The image is read in place. If the picker gives a source that cannot seek
+   (some cloud providers), or you want it independent of the original file,
+   use **Copy into app storage** (needs about 3.3 GB free).
+3. Tap **Play**. The first start compiles the GPU pipelines; later starts reuse
+   them.
+
+Alternatively, `scripts/build-apk.sh --push-iso` (or
+[`scripts/push-iso.sh`](scripts/push-iso.sh)) copies the image over adb to
+`/sdcard/Android/data/io.github.stedmana.ssx3rustdroid/files/SSX 3 (USA).iso`,
+where the app finds it without a pick.
+
+Back sends the game to the background, paused; remove it from Recents to quit.
+Saves are written to the virtual memory card as on the PS2; the launcher's
+**Export saves…** / **Import saves…** copy the card in and out.
+
+## Controls
+
+A gamepad is picked up automatically; buttons map by **position** (bottom ✕,
+right ○, left □, top △), with sticks, d-pad, L1/R1 and analog or digital
+L2/R2. A keyboard works with the desktop bindings (arrows, X/S/Z/A, Q/W, 1/2,
+Enter, Right Shift).
+
+Without a controller, **touch controls** appear over the game (sticks or
+d-pad, face buttons, shoulders, Start/Select, pause) and hide as soon as a
+controller is used. On the **AYN Thor** the pad moves to the bottom screen,
+larger and opaque. Details, layouts and options: [docs/controls.md](docs/controls.md)
+and [docs/dual-screen.md](docs/dual-screen.md).
+
+## Settings
+
+The launcher's **Settings** screen writes `settings.cfg`, which the game reads
+when it starts (so changes apply at the next start): game rate (60/120 Hz),
+render resolution, aspect ratio, field of view, anti-aliasing, ambient
+occlusion, bloom, snow sparkle, experimental real-time lighting, texture packs,
+intro movies, a second player, touch-control options. Every ssx3-decomp option
+(`SSX3_*`) also works in the file. Full list and format:
+[docs/settings.md](docs/settings.md).
+
+## Troubleshooting
+
+- **Logs.** `adb logcat -s ssx3 ssx3-panic RustStdoutStderr wgpu_hal wgpu_core ssx3-launcher ssx3-host ssx3-companion`.
+  `ssx3` is the front end, `RustStdoutStderr` the engine's own messages,
+  `ssx3-panic` a Rust panic with its backtrace. Native crashes show as
+  `DEBUG` tombstones: symbolize them with
+  `ndk-stack -sym dist/ssx3-rustdroid-<version>-arm64-v8a-symbols/arm64-v8a`.
+- **The picture stops, or "GPU device lost" in the log.** A GPU driver failed
+  to compile one of the renderer's pipelines (wgpu then loses the device).
+  Add `SSX3_GFX_PIPELOG=1` to `settings.cfg`
+  ([how](docs/settings.md)): every pipeline is logged before and after it is
+  created, so the last one without a `done` is the culprit. Also check
+  `adb logcat -s AdrenoVK-0` (Qualcomm). Please open an issue with both logs
+  and your device and driver version. [docs/m5-adreno.md](docs/m5-adreno.md)
+  is the worked example (the Adreno 740 fix this repository carries).
+- **"This disc boots SLES_…"** and similar: only SSX 3 for the USA
+  (`SLUS-20772`) is supported, as upstream.
+- **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`**: the installed app was signed with
+  another key (a debug build, or a lost key). Export your saves, uninstall,
+  install, import.
+- **Slow in races.** Known; see the status below. Lower *Render resolution*
+  in Settings, keep the modern-graphics options off.
+- **The build runs out of disk.** Set `CARGO_TARGET_DIR` (in
+  `~/.ssx3-rustdroid/env.sh`) to a drive with 15+ GB free.
+
+## Status
+
+| Milestone | |
+| --- | --- |
+| M0–M1: desktop baseline; headless run on Android, EE RAM byte-identical to the desktop after a scripted race | done |
+| M2–M3: the app (NativeActivity, Vulkan presenter, lifecycle), controllers, touch controls, AYN Thor dual screen | done |
+| M4: disc import, AAudio sound with reconnect, settings screen, display-rate matching, save export/import | done |
+| M5: performance and devices: the Adreno 740 fix is in; races run at 27–60 fps on the Thor, steady 60 is the current work | in progress |
+| M6: one-command build, release signing, CI, docs, upstream proposals | in progress |
+
+Next: an asynchronous depth readback (the largest per-frame cost on the
+Thor), thread pinning and performance hints, more devices (Mali, Snapdragon
+8 Elite), possibly Mesa Turnip on Adreno. The plan and the per-milestone
+records are in [docs/](docs/PLAN.md).
+
+## Project layout
+
+| Path | What |
+| --- | --- |
+| `ssx3/` | ssx3-decomp as a git submodule (the game as a library, plus `generated/` from your disc) |
+| `crates/ssx3-rustdroid/` | the app's native library (`libssx3_rustdroid.so`): `android_main`, the engine thread, the Vulkan presenter, input and touch controls, AAudio, the disc check and reader, settings |
+| `crates/ssx3-headless-android/` | a headless runner for adb (scripted race, RAM dump), used to check the port against the desktop |
+| `android/` | the Gradle project: the launcher, settings, disc import, save transfer (Kotlin), the `NativeActivity` subclass, the second-screen `Presentation` |
+| `patches/` | changes to ssx3-decomp this app needs that are not upstream yet ([README](patches/README.md)) |
+| `scripts/` | `build-apk.sh` (everything), `build-native.sh`, `apply-patches.sh`, `install-run.sh` (debug build, install, log), `push-iso.sh`, the headless-runner scripts |
+| `docs/` | the plan, milestone records, controls, settings, dual screen, [upstream proposals](docs/upstream.md) |
+
+For development: `scripts/build-native.sh arm64-v8a` (or `x86_64` for the
+emulator) then `scripts/install-run.sh` builds a debug APK, installs it,
+starts the game and follows the log. `cargo test -p ssx3-rustdroid` runs the
+host tests (input mapping, touch layouts, the disc check, settings).
+
+## Credits
+
+- [**ssx3-decomp**](https://github.com/andersfischernielsen/ssx3-decomp) by
+  Anders Fischer-Nielsen: the game itself, as a Rust library with a
+  front-end API made for ports like this one.
+- References: [ssx3-120](https://github.com/brad-richardson/ssx3-120) (a C++
+  PS2Recomp port of SSX 3 with Android builds: device, pacing and Adreno
+  experience), brad-richardson's early `android-app` branch of ssx3-decomp,
+  [ruffle-android](https://github.com/ruffle-rs/ruffle-android) (Rust + wgpu on
+  Android: Gradle, surfaces, AAudio),
+  [android-activity](https://github.com/rust-mobile/android-activity) (the
+  `NativeActivity` glue), [ssx3-web](https://github.com/andersfischernielsen/ssx3-web)
+  (the browser front end).
+
+## License
+
+The code in this repository is under the [MIT license](LICENSE), like
+ssx3-decomp. It covers this repository's own code only: SSX 3 and everything
+made from the game are EA's, and the legal notice above applies to them.

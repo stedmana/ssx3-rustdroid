@@ -26,6 +26,22 @@ _Drafted 2026-11-23, against ssx3-decomp `869b2ad`._
 - **First proof point, before any app work:** run a headless build on a phone over `adb` and
   check that its RAM after a scripted race is identical to the desktop's.
 
+## Status (2026-11-24)
+
+| Milestone | State | Record |
+| --- | --- | --- |
+| M0 desktop baseline | **done** | [m0-baseline.md](m0-baseline.md): the reference race's EE RAM hash |
+| M1 headless on Android | **done**: RAM byte-identical on the emulator (x86_64) and, since M5, on the AYN Thor (arm64) | [m1-headless.md](m1-headless.md) |
+| M2 first playable APK | **done** | the app: `crates/ssx3-rustdroid`, `android/` |
+| M3 controls | **done**: gamepads, touch overlay, the Thor's bottom screen as a pad | [controls.md](controls.md), [dual-screen.md](dual-screen.md) |
+| M4 import and polish | **done** (emulator; Thor checks pending: 120 Hz switching, real audio disconnects) | [m4-import-audio.md](m4-import-audio.md), [settings.md](settings.md) |
+| M5 performance and devices | **in progress**: the Adreno 740 device loss is fixed (patch 0001); races run at 27–60 fps on the Thor; next is the asynchronous depth readback | [m5-adreno.md](m5-adreno.md) |
+| M6 upstream and packaging | **in progress**: `scripts/build-apk.sh` (disc to signed release APK, 16 KB checks), release signing with a per-user key, CI (`.github/workflows/ci.yml`), the public README, upstream drafts ([upstream.md](upstream.md)); not sent upstream yet | this plan, M6 below |
+
+Names changed from the draft below: the repository is `ssx3-rustdroid`
+and the app's crate `crates/ssx3-rustdroid` (library `libssx3_rustdroid.so`),
+not `ssx3-android`.
+
 ## Key facts from the research
 
 | Topic | Finding | Consequence |
@@ -147,6 +163,8 @@ _Done (emulator): see [m4-import-audio.md](m4-import-audio.md) and
 - **Display.** On 90/120 Hz panels, `Surface.setFrameRate(60)` plus `set_display_hz`.
 
 ### M5: performance and device coverage
+_In progress: the Adreno 740 fix and first Thor numbers are in
+[m5-adreno.md](m5-adreno.md)._
 - Pin the engine thread to prime cores and use an ADPF performance-hint session (16.67 ms target).
 - Replace the per-frame scoped VU threads with a persistent pool via `vu::set_offload` (works
   natively).
@@ -157,6 +175,10 @@ _Done (emulator): see [m4-import-audio.md](m4-import-audio.md) and
   thermals over 30 minutes.
 
 ### M6: upstream and packaging
+_In progress. Done: `scripts/build-apk.sh` and the release build
+(README.md, "Building"), CI against a skeleton of the generated code
+(`.github/workflows/ci.yml`), the upstream texts below as drafts in
+[upstream.md](upstream.md). To do: send them, once the app is public._
 Open upstream PRs for what Android needs:
 - engine-level GPU backend choice, or an injected `GpuContext`, plus a capability error;
 - a log sink instead of `eprintln!`;

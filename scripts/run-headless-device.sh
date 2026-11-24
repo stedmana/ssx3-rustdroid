@@ -22,7 +22,7 @@
 set -eu
 LABEL=${1:?usage: run-headless-device.sh LABEL}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-[ -f /f/dev/env.sh ] && . /f/dev/env.sh
+. "$ROOT/scripts/common.sh"
 DEV_DIR=${DEV_DIR:-/data/local/tmp/ssx3}
 FRAMES=${FRAMES:-3600}
 INPUT_FILE=${INPUT_FILE:-$ROOT/scripts/bra2_input.txt}
@@ -42,7 +42,7 @@ if [ -z "${BIN:-}" ]; then
     x86_64) triple=x86_64-linux-android ;;
     *) echo "unsupported ABI $ABI" >&2; exit 2 ;;
     esac
-    T=$(cygpath -u "${CARGO_TARGET_DIR:-F:\dev\build\android}" 2>/dev/null || echo "${CARGO_TARGET_DIR:-/f/dev/build/android}")
+    T=$(cygpath -u "$CARGO_TARGET_DIR" 2>/dev/null || echo "$CARGO_TARGET_DIR")
     BIN=$T/$triple/${PROFILE:-game}/ssx3-headless-android
 fi
 [ -f "$BIN" ] || { echo "no binary at $BIN (scripts/build-headless.sh $ABI)" >&2; exit 2; }

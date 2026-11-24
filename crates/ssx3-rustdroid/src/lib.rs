@@ -64,7 +64,10 @@ pub mod fit {
 
         #[test]
         fn fills_a_matching_surface() {
-            assert_eq!(centred(1920, 1080, 1920.0 / 1080.0), (0.0, 0.0, 1920.0, 1080.0));
+            assert_eq!(
+                centred(1920, 1080, 1920.0 / 1080.0),
+                (0.0, 0.0, 1920.0, 1080.0)
+            );
             assert_eq!(centred(1920, 1080, 0.0), (0.0, 0.0, 1920.0, 1080.0));
         }
 

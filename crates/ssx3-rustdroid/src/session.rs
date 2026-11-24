@@ -42,6 +42,8 @@ pub fn run(app: AndroidApp, game: &'static Game) {
     let mut sent = PadState::default();
     let mut destroyed = false;
     while !destroyed {
+        // One `PollEvent` arm today; the match leaves room for the others.
+        #[allow(clippy::single_match)]
         app.poll_events(None, |event| match event {
             PollEvent::Main(e) => match e {
                 MainEvent::InitWindow { .. } => {

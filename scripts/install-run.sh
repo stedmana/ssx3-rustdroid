@@ -8,7 +8,7 @@
 #      VARIANT (debug, default, or release).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-[ -f /f/dev/env.sh ] && . /f/dev/env.sh
+. "$ROOT/scripts/common.sh"
 # Git Bash: keep device paths as they are.
 export MSYS_NO_PATHCONV=1
 [ -n "${ADB_SERIAL:-}" ] && export ANDROID_SERIAL="$ADB_SERIAL"

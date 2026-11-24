@@ -1,0 +1,117 @@
+name: CI
+
+# No disc here, ever: the game's code is translated from each user's own disc
+# (ssx3/tools/setup.py) and never enters CI. Like ssx3-decomp's own CI, the
+# Rust jobs build against a skeleton of the generated code
+# (ssx3/tools/ee_skeleton.py: function names only, bodies panic) and empty
+# stubs (setup.py --stubs-only), which is enough to type-check, lint and unit
+# test the front end. No APK is published: an APK of this app is a personal
+# build (README.md).
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # android/app/build.gradle.kts `ndkVersion`.
+  NDK_VERSION: 30.0.16248370
+  # android/app/build.gradle.kts `minSdk`.
+  ANDROID_API: 29
+
+jobs:
+  no-game-material:
+    name: No game material
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: No disc, translated code, builds, keys, screenshots or large files
+        run: scripts/check-no-game-material.sh
+
+  scripts:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Syntax
+        run: for f in scripts/*.sh; do sh -n "$f"; done
+      - name: ShellCheck
+        run: shellcheck --severity=warning scripts/*.sh
+
+  rust:
+    name: Rust (format, clippy, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: System libraries (ALSA, udev)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Engine patches (patches/)
+        run: scripts/apply-patches.sh
+
+      # The generated EE code is the game's code translated, so it is not in
+      # any repository: build against its names only (as upstream CI does).
+      - name: Skeleton of the generated code
+        working-directory: ssx3
+        run: python3 tools/ee_skeleton.py write && python3 tools/setup.py --stubs-only
+
+      - name: Format
+        run: cargo fmt --check -p ssx3-rustdroid -p ssx3-headless-android
+
+      - name: Clippy (host)
+        run: cargo clippy --locked --all-targets -p ssx3-rustdroid -p ssx3-headless-android -- -D warnings
+
+      - name: Tests (host)
+        run: cargo test --locked -p ssx3-rustdroid
+
+      - name: Android NDK and cargo-ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          cargo install --locked cargo-ndk
+
+      - name: Clippy (Android arm64-v8a)
+        run: >
+          cargo ndk -t arm64-v8a -P "$ANDROID_API"
+          clippy --locked -p ssx3-rustdroid -p ssx3-headless-android -- -D warnings
+
+  android:
+    name: Android app (Gradle, no native library)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      # The Kotlin side and the packaging, without libssx3_rustdroid.so
+      # (ssx3.noNative): the APK cannot run and is not kept.
+      - name: Build and lint (debug)
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug lintDebug -Pssx3.noNative=true

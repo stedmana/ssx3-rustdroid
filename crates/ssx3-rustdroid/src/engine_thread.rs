@@ -441,7 +441,9 @@ impl Runner {
                 }
             }
         }
-        let Some(p) = self.companion.as_mut() else { return };
+        let Some(p) = self.companion.as_mut() else {
+            return;
+        };
         if let Some(size) = p.follow_window() {
             self.onscreen.companion_size(Some(size));
         }
@@ -531,7 +533,11 @@ impl Runner {
                 log::info!(
                     "display {hz:.1} Hz, game {} Hz{}",
                     engine.vsync_hz(),
-                    if locked { ", locked to the display" } else { "" }
+                    if locked {
+                        ", locked to the display"
+                    } else {
+                        ""
+                    }
                 );
             }
             self.follow_window();
@@ -542,7 +548,10 @@ impl Runner {
                     engine.set_surface_size(w, h);
                     self.onscreen.main_size(w, h);
                     self.sized = true;
-                    log::info!("rendering for a {w}x{h} surface (aspect box {:?})", engine.aspect_box());
+                    log::info!(
+                        "rendering for a {w}x{h} surface (aspect box {:?})",
+                        engine.aspect_box()
+                    );
                 }
             }
             self.service_companion();
@@ -591,7 +600,9 @@ impl Runner {
                     self.onscreen.main_quads(&mut self.quads);
                     let image = engine.renderer().and_then(|r| r.present_view());
                     let p = self.presenter.as_mut().unwrap();
-                    if let Err(Skipped::Lost) = p.present(image.as_ref(), colour::BLACK, &self.quads) {
+                    if let Err(Skipped::Lost) =
+                        p.present(image.as_ref(), colour::BLACK, &self.quads)
+                    {
                         self.presenter = None;
                     }
                 } else {

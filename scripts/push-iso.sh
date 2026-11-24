@@ -14,7 +14,8 @@
 # 3 GB again). FROM_HOST=1 always pushes.
 # Env: ADB_SERIAL / ANDROID_SERIAL (device).
 set -eu
-[ -f /f/dev/env.sh ] && . /f/dev/env.sh
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/scripts/common.sh"
 export MSYS_NO_PATHCONV=1
 [ -n "${ADB_SERIAL:-}" ] && export ANDROID_SERIAL="$ADB_SERIAL"
 PKG=io.github.stedmana.ssx3rustdroid
