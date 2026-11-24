@@ -13,7 +13,12 @@ around it: a Rust `NativeActivity` library and a small Kotlin launcher.
 - **Controllers**: any Android gamepad, buttons mapped by position; keyboards too.
 - **Touch controls** drawn on top of the game when no controller is in use.
 - **AYN Thor dual screen**: the touch pad moves to the bottom screen, so the
-  game keeps the whole top screen.
+  game keeps the whole top screen; during races the bottom screen shows a
+  **live race map** (the course, every rider, the standings).
+- **HD texture packs**: packs made for PCSX2 (for example Bl4ckH4nd's HD pack)
+  work as they are, imported and ordered on the launcher's Texture packs screen.
+- **Optional GPU drivers**: on Adreno, Mesa Turnip can replace the phone's
+  Vulkan driver; driver packages are downloaded only when you ask for them.
 - **Disc import**: pick your disc image in the app; it is checked (SSX 3 USA,
   `SLUS-20772`) and played in place or copied into app storage.
 - Saves on the PS2 memory card, with export and import; a settings screen;
@@ -160,19 +165,42 @@ The launcher's **Settings** screen writes `settings.cfg`, which the game reads
 when it starts (so changes apply at the next start): game rate (60/120 Hz),
 render resolution, aspect ratio, field of view, anti-aliasing, ambient
 occlusion, bloom, snow sparkle, experimental real-time lighting, texture packs,
-intro movies, a second player, touch-control options. Every ssx3-decomp option
+intro movies, a second player, touch-control options, the race map. Every ssx3-decomp option
 (`SSX3_*`) also works in the file. Full list and format:
 [docs/settings.md](docs/settings.md).
 
-## GPU drivers
+## Texture packs
+
+The launcher's **Texture packs** screen imports HD texture packs (a zip or a
+folder), orders them (the first wins where two replace the same texture),
+switches each on or off and deletes them; it can also dump the game's
+textures for pack makers. Packs made for PCSX2 (`textures/SLUS-20772/…`,
+PNG or DDS) work as they are, as do packs in ssx3-decomp's own format.
+Packs are files you add yourself; none come with the app. Details:
+[docs/m7-texture-packs.md](docs/m7-texture-packs.md).
+
+## Race map (AYN Thor)
+
+On a device with a second screen, the bottom screen shows a live map during
+races: the whole course or a view following you, every rider's position and
+the standings, in a smooth or a pixel-art style (buttons on the map switch
+them, and one switches to the touch pad; menus always get the pad). The map
+only reads the game's memory, so the game runs exactly as without it.
+Settings: *Race map* on the Settings screen. Details:
+[docs/m7-live-map.md](docs/m7-live-map.md).
+
+## GPU drivers (optional)
 
 On Adreno GPUs the game can run on Mesa **Turnip** instead of the phone's own
 Vulkan driver: the launcher's **GPU driver** screen downloads driver packages
 (adrenotools zips) from the GitHub releases of several Turnip projects, or
 imports one from a file, and chooses which one the game uses. If the game
 does not start with a driver, the next start is back on the system driver
-and the launcher says why. The app's INTERNET permission is used for these
-downloads only; the game itself never uses the network. Details:
+and the launcher says why. Nothing changes unless you choose a driver: the
+system driver is the default. The app's INTERNET permission is used for these
+downloads only, and only when you open the download list or start a
+download; the game itself never uses the network. (Building without it:
+`NO_ADRENOTOOLS=1 scripts/build-native.sh`.) Details:
 [docs/m7-turnip.md](docs/m7-turnip.md).
 
 ## Troubleshooting
@@ -209,10 +237,11 @@ downloads only; the game itself never uses the network. Details:
 | M4: disc import, AAudio sound with reconnect, settings screen, display-rate matching, save export/import | done |
 | M5: performance and devices: the Adreno 740 fix is in; races run at 27–60 fps on the Thor, steady 60 is the current work | in progress |
 | M6: one-command build, release signing, CI, docs, upstream proposals | in progress |
+| M7: the terrain's GPU path fixed (60 fps in races on the Thor, less CPU) and mimalloc; optional Mesa Turnip drivers; HD texture packs (PCSX2 format); the live race map | done |
 
 Next: an asynchronous depth readback (the largest per-frame cost on the
 Thor), thread pinning and performance hints, more devices (Mali, Snapdragon
-8 Elite). Mesa Turnip on Adreno is in (M7). The plan and the per-milestone
+8 Elite). The plan and the per-milestone
 records are in [docs/](docs/PLAN.md).
 
 ## Project layout
@@ -220,9 +249,10 @@ records are in [docs/](docs/PLAN.md).
 | Path | What |
 | --- | --- |
 | `ssx3/` | ssx3-decomp as a git submodule (the game as a library, plus `generated/` from your disc) |
-| `crates/ssx3-rustdroid/` | the app's native library (`libssx3_rustdroid.so`): `android_main`, the engine thread, the Vulkan presenter, input and touch controls, AAudio, the disc check and reader, settings |
+| `crates/ssx3-rustdroid/` | the app's native library (`libssx3_rustdroid.so`): `android_main`, the engine thread, the Vulkan presenter, input and touch controls, the race map, AAudio, the disc check and reader, custom Vulkan drivers, settings |
+| `crates/ssx3-racemap/` | the race map's data: riders and the course's paths, read from the game's memory |
 | `crates/ssx3-headless-android/` | a headless runner for adb (scripted race, RAM dump), used to check the port against the desktop |
-| `android/` | the Gradle project: the launcher, settings, disc import, save transfer (Kotlin), the `NativeActivity` subclass, the second-screen `Presentation` |
+| `android/` | the Gradle project: the launcher, settings, disc import, save transfer, GPU drivers, texture packs (Kotlin), the `NativeActivity` subclass, the second-screen `Presentation` |
 | `patches/` | changes to ssx3-decomp this app needs that are not upstream yet ([README](patches/README.md)) |
 | `third_party/libadrenotools/` | [libadrenotools](https://github.com/bylaws/libadrenotools) (BSD-2) as a git submodule: loads a custom Vulkan driver (`scripts/build-adrenotools.sh`) |
 | `scripts/` | `build-apk.sh` (everything), `build-native.sh`, `apply-patches.sh`, `install-run.sh` (debug build, install, log), `push-iso.sh`, the headless-runner scripts |
