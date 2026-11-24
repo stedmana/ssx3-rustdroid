@@ -13,6 +13,8 @@ ABI=${1:-arm64-v8a}
 [ $# -gt 0 ] && shift
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 [ -f /f/dev/env.sh ] && . /f/dev/env.sh
+# Our engine patches (patches/README.md) go in first.
+"$ROOT/scripts/apply-patches.sh"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-F:\dev\build\android}"
 JOBS=${JOBS:-24}
 PROFILE=${PROFILE:-game}

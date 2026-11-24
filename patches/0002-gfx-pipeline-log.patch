@@ -1,0 +1,82 @@
+diff --git a/crates/ssx3-gfx/src/draw.rs b/crates/ssx3-gfx/src/draw.rs
+index 189bb46..8bc2a02 100644
+--- a/crates/ssx3-gfx/src/draw.rs
++++ b/crates/ssx3-gfx/src/draw.rs
+@@ -931,7 +931,11 @@ fn shadow_pipeline(
+     p: ssx3_render::gpu::Program,
+     cache: Option<&wgpu::PipelineCache>,
+ ) -> wgpu::RenderPipeline {
+-    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++    let pipelog = ssx3_core::config::var_os("SSX3_GFX_PIPELOG").is_some();
++    if pipelog {
++        eprintln!("[pipelog] shadow {:?}", p);
++    }
++    let pipe = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+         label: Some("ssx3-gfx shadow"),
+         layout: Some(pl),
+         vertex: wgpu::VertexState {
+@@ -964,7 +968,11 @@ fn shadow_pipeline(
+         }),
+         multiview_mask: None,
+         cache,
+-    })
++    });
++    if pipelog {
++        eprintln!("[pipelog] done");
++    }
++    pipe
+ }
+ 
+ /// The GPU-vertex draw pipeline ([`Pipelines::get_gpu`]).
+@@ -988,7 +996,11 @@ fn gpu_pipeline(
+         },
+         alpha: wgpu::BlendComponent::REPLACE,
+     });
+-    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++    let pipelog = ssx3_core::config::var_os("SSX3_GFX_PIPELOG").is_some();
++    if pipelog {
++        eprintln!("[pipelog] gpu {entry} lit {lit} clip {clip_depth} {k:?}");
++    }
++    let pipe = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+         label: Some("ssx3-gfx gpuvu draw"),
+         layout: Some(pl),
+         vertex: wgpu::VertexState {
+@@ -1027,7 +1039,11 @@ fn gpu_pipeline(
+         }),
+         multiview_mask: None,
+         cache,
+-    })
++    });
++    if pipelog {
++        eprintln!("[pipelog] done");
++    }
++    pipe
+ }
+ 
+ /// The CPU-vertex draw pipeline ([`Pipelines::get`]).
+@@ -1048,7 +1064,11 @@ fn cpu_pipeline(
+         },
+         alpha: wgpu::BlendComponent::REPLACE,
+     });
+-    dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++    let pipelog = ssx3_core::config::var_os("SSX3_GFX_PIPELOG").is_some();
++    if pipelog {
++        eprintln!("[pipelog] cpu {k:?}");
++    }
++    let pipe = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+         label: Some("ssx3-gfx draw"),
+         layout: Some(pl),
+         vertex: wgpu::VertexState {
+@@ -1085,7 +1105,11 @@ fn cpu_pipeline(
+         }),
+         multiview_mask: None,
+         cache,
+-    })
++    });
++    if pipelog {
++        eprintln!("[pipelog] done");
++    }
++    pipe
+ }
+ 
+ /// Sampler description from CLAMP and TEX1.
