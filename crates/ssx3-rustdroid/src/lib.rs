@@ -75,6 +75,11 @@ pub mod fit {
 
 pub mod paths;
 
+// M4: disc import (ISO 9660 check, the picked image as a descriptor).
+pub mod iso9660;
+pub mod iso_source;
+pub mod sha256;
+
 #[cfg(target_os = "android")]
 pub mod engine_thread;
 #[cfg(target_os = "android")]

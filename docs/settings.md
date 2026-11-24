@@ -1,0 +1,95 @@
+# Settings (`settings.cfg`)
+
+The game reads its options from one file, `settings.cfg`, in the app's
+internal files folder (the save root):
+`/data/user/0/io.github.stedmana.ssx3rustdroid/files/settings.cfg`.
+
+- **Who writes it:** the launcher's settings screen (`SettingsActivity.kt`,
+  through `SettingsFile.kt`) as soon as a value changes. A hand edit works too
+  and is kept: `adb shell run-as io.github.stedmana.ssx3rustdroid vi files/settings.cfg`
+  (or `cat`/`sed`).
+- **Who reads it:** the `:game` process, once, at boot
+  (`crates/ssx3-rustdroid/src/settings.rs`); `SsxActivity` (`GameHost.kt`)
+  also reads `SSX3_TICK_HZ` and `RUSTDROID_MATCH_REFRESH` for the display
+  rate. **Changes apply at the next game start** (the engine's settings are
+  process-wide; quit the game by removing it from Recents).
+
+## Format
+
+```
+# comments start with '#'
+SSX3_TICK_HZ=120
+SSX3_TEX_REPLACE="/storage/emulated/0/Android/data/io.github.stedmana.ssx3rustdroid/files/My Pack"
+SSX3_AO=
+```
+
+- One `KEY=VALUE` per line; blank lines and lines starting with `#` are
+  ignored; whitespace around keys and values is trimmed.
+- A value may be in double quotes (one pair is removed), which keeps
+  surrounding blanks. Writers quote only when needed (`format_value`).
+- **An empty value means unset** (the engine's rule): `SSX3_AO=` restores the
+  default.
+- Writers change the file with `update_text` (Rust) / `SettingsFile.update`
+  (Kotlin): a key is changed in place, removed, or appended at the end;
+  comments, unknown keys and the order are kept. Files are written to
+  `settings.cfg.tmp`, synced, and renamed over the old one.
+- Precedence in the game: the process environment (empty on Android), then
+  this file, then the app's defaults (the disc image's path), then the
+  engine's defaults.
+
+## Engine keys (`SSX3_*`)
+
+Every key of [`ssx3/docs/options.md`](../ssx3/docs/options.md) works in the
+file. The settings screen offers these:
+
+| Key | Screen | Values (default first) | Notes |
+| --- | --- | --- | --- |
+| `SSX3_TICK_HZ` | Game rate | unset = 60, `120` | Experimental upstream. Also picks the display rate (below). |
+| `SSX3_CATCHUP` | Keep speed when slow | unset = on, `0` | Extra game updates when the phone falls behind; keeps the AAudio stream fed. |
+| `SSX3_SKIP_MOVIES` | Intro movies | unset = skip (the app's default), `0` = play | |
+| `SSX3_PAD2` | Second player | unset = off, `1` | Pad 2 (a second controller). |
+| `SSX3_RESOLUTION` | Render resolution | unset = 100, `50`, `75`, `150`, `200` | Percent of the surface's pixels (engine clamps 25..200). |
+| `SSX3_ASPECT` | Aspect ratio | unset = fill (widescreen), `16:9`, `4:3` | |
+| `SSX3_FOV` | Field of view | unset = 1.0, `0.9`..`1.5` | |
+| `SSX3_ANISO` | Anisotropic filtering | unset = 16, `1`, `2`, `4`, `8` | Only affects texture-pack replacements (mipmapped). |
+| `SSX3_AA` | Anti-aliasing | unset = off, `fxaa` | Modern graphics: off by default on mobile. |
+| `SSX3_AO` | Ambient occlusion | unset = off, `1` | |
+| `SSX3_BLOOM` | Bloom | unset = original, `modern`, `off` | |
+| `SSX3_SNOW` | Snow sparkle | unset = off, `1` | |
+| `SSX3_SHADOWS` | Real-time lighting | unset = off, `1` | Experimental and expensive. |
+| `SSX3_LOD_BIAS` | Texture sharpness | unset = 0, `0.5`, `-0.5`, `-1` | |
+| `SSX3_TEX_REPLACE` | Texture pack folder | unset = `textures/replace` in the data folder (`/sdcard/Android/data/<package>/files`), `0` = off, or a path | |
+
+Not offered on the screen, but useful in the file: `SSX3_ISO` (an image path;
+ignored while a picked image is read in place), `SSX3_MEMCARD`, `SSX3_AUDIO`
+(`0` = no sound; the app uses `pull` by default), `SSX3_FAST_MATH`,
+`SSX3_RENDER_SIZE`, `SSX3_RENDER_SCALE`, the debug switches.
+
+Upstream has **no draw-distance option**; the "modern graphics" toggles above
+are the full set (`ssx3/docs/plans/modern-graphics.md`).
+
+## Front-end keys (`RUSTDROID_*`)
+
+The engine never reads these. Switches are `1`/`0`; unset is the default.
+They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
+
+| Key | Status | Values (default first) | Meaning |
+| --- | --- | --- | --- |
+| `RUSTDROID_MATCH_REFRESH` | **used** (M4) | unset = on, `0` | Ask the display for the game rate: `Surface.setFrameRate(SSX3_TICK_HZ, FIXED_SOURCE, CHANGE_FRAME_RATE_ALWAYS)` and `preferredDisplayModeId` = the mode at (or a multiple of) the game rate. The rate the display then runs at goes to `Engine::set_display_hz`. |
+| `RUSTDROID_SHOW_FPS` | reserved (M3) | unset = off, `1` | An FPS / frame-time overlay. |
+| `RUSTDROID_TOUCH` | reserved (M3) | unset = `auto`, `on`, `off` | Touch controls; `auto` hides them while a gamepad is in use. |
+| `RUSTDROID_TOUCH_OPACITY` | reserved (M3) | unset = 60, `30`..`100` | Touch controls' opacity in percent. |
+| `RUSTDROID_TOUCH_SCALE` | reserved (M3) | unset = 100, `75`..`150` | Touch controls' size in percent. |
+| `RUSTDROID_DUAL_SCREEN` | reserved (M3) | unset = `auto`, `off` | Use a second display (AYN Thor) for the touch pad and map (`docs/dual-screen.md`). |
+
+The reserved keys are already on the settings screen (section "Controls and
+screens") so their values are stored; the features that read them come with
+M3. Read them in Rust with `Settings::get(frontend::TOUCH)` etc.
+
+## What is not in this file
+
+- The picked disc image (its `content://` URI, in-place or copied): the
+  launcher's `disc` SharedPreferences (`DiscImport.kt`), handed to the game
+  as an Intent extra and a file descriptor.
+- The memory card: `ssx3-mc0.ps2` next to this file (export/import from the
+  launcher).
