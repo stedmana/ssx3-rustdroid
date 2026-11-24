@@ -13,6 +13,12 @@ name = "ssx3_rustdroid"
 crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
+[features]
+default = ["mimalloc"]
+# The Rust global allocator on Android: mimalloc instead of the system's
+# scudo (docs/m7-gpu-bezier-alloc.md). `--no-default-features` keeps scudo.
+mimalloc = ["dep:mimalloc"]
+
 [dependencies]
 log = "0.4"
 
@@ -37,3 +43,8 @@ ndk = { version = "0.9", default-features = false, features = ["rwh_06", "audio"
 wgpu = "30.0.1"
 # Thread placement and CPU sampling (`sched.rs`, `perf.rs`), dlopen for ADPF.
 libc = "0.2"
+# The `mimalloc` feature's allocator (C, built with the NDK's clang).
+# `local_dynamic_tls`: this library is dlopened, and bionic refuses a
+# dlopened library with initial-exec TLS (mimalloc's default): "TLS symbol
+# ... using IE access model".
+mimalloc = { version = "0.1.48", default-features = false, features = ["local_dynamic_tls"], optional = true }

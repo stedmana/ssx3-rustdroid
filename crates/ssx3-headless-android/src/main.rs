@@ -31,6 +31,12 @@
 //! guest token 0, runs on the caller's stack; Android's main thread has 8 MiB
 //! and the desktop's is set by its linker), as the Android app will.
 
+/// The Rust allocator: mimalloc instead of Android's scudo (feature
+/// `mimalloc`, on by default; docs/m7-gpu-bezier-alloc.md).
+#[cfg(all(target_os = "android", feature = "mimalloc"))]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod options;
 mod png;
 mod run;
