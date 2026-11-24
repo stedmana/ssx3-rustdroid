@@ -28,6 +28,8 @@ class DriverActivity : Activity() {
     private lateinit var progress: ProgressBar
     private lateinit var progressText: TextView
     private var listing: DriverStore.Listing? = null
+    /** Sources whose whole list is shown (the others show their first [SHORT]). */
+    private val expanded = HashSet<String>()
     private var fetching = false
     /** The download running (its remote id), if any. */
     private var downloading: String? = null
@@ -164,9 +166,9 @@ class DriverActivity : Activity() {
         remoteBox.addView(heading("Available"))
         remoteBox.addView(
             text(
-                "Packages for Adreno ${generation?.let { "${it}xx" } ?: "GPUs"}" +
-                    (if (generation == 7) " (this phone: Adreno 7xx). Builds that name another generation are flagged. " else ". ") +
-                    "Qualcomm packages are the vendor's driver in adrenotools form (not Turnip).",
+                "Newest first. " +
+                    (generation?.let { "This phone has an Adreno ${it}xx: builds that name another generation are flagged. " } ?: "") +
+                    "Qualcomm packages are the vendor's own driver in adrenotools form (not Turnip).",
                 13f, GREY,
             ),
         )
@@ -176,7 +178,14 @@ class DriverActivity : Activity() {
             remoteBox.addView(text(src.label, 17f, Color.WHITE, bold = true).apply { setPadding(0, dp(14), 0, 0) })
             remoteBox.addView(text(src.note + "  github.com/${src.repo}", 12f, DIM))
             if (items.isEmpty()) remoteBox.addView(text("(nothing listed)", 13f, DIM))
-            for (r in items) remoteBox.addView(remoteRow(r, r.id in installed))
+            val all = src.repo in expanded
+            for (r in if (all) items else items.take(SHORT)) remoteBox.addView(remoteRow(r, r.id in installed))
+            if (!all && items.size > SHORT) {
+                remoteBox.addView(button("More from ${src.label.substringBefore(" ·")} (${items.size - SHORT})…") {
+                    expanded += src.repo
+                    renderRemote(l)
+                })
+            }
         }
     }
 
@@ -340,6 +349,8 @@ class DriverActivity : Activity() {
 
     companion object {
         private const val REQ_IMPORT = 1
+        /** Packages listed per source before "More…". */
+        private const val SHORT = 4
         private val ACCENT = Color.rgb(0x4F, 0xC3, 0xF7)
         private val GREY = Color.rgb(0x9A, 0xA8, 0xB4)
         private val DIM = Color.rgb(0x70, 0x80, 0x8C)

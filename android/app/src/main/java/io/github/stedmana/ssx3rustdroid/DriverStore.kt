@@ -327,12 +327,17 @@ object DriverStore {
             val tag = rel.optString("tag_name")
             val name = rel.optString("name").ifEmpty { tag }
             val assets = rel.optJSONArray("assets") ?: continue
+            val zips = (0 until assets.length()).count {
+                assets.optJSONObject(it)?.optString("name")?.endsWith(".zip", ignoreCase = true) == true
+            }
             for (j in 0 until assets.length()) {
                 val a = assets.optJSONObject(j) ?: continue
                 val asset = a.optString("name")
                 if (!asset.endsWith(".zip", ignoreCase = true)) continue
                 val url = a.optString("browser_download_url").ifEmpty { continue }
-                val words = "$name $asset".lowercase()
+                // A release with several zips ("Turnip Gen8 V39 / Turnip v27.0.0-R2") names
+                // them all: then only the zip's own name says which GPU it is for.
+                val words = (if (zips > 1) asset else "$name $asset").lowercase()
                 out += Remote(
                     id = makeId(src.prefix, tag, asset),
                     source = src,
@@ -342,7 +347,7 @@ object DriverStore {
                     asset = asset,
                     url = url,
                     sizeBytes = a.optLong("size"),
-                    qualcomm = "qualcomm" in words,
+                    qualcomm = "qualcomm" in "$name $asset".lowercase(),
                     forGeneration = when {
                         Regex("""a8xx|gen ?8|8 ?elite""").containsMatchIn(words) -> 8
                         Regex("""a7xx|07xx|a740|8g2|8 ?gen ?2""").containsMatchIn(words) -> 7
