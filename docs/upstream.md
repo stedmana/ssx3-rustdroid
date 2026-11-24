@@ -144,6 +144,11 @@ with every backend, then picks the high-performance adapter. On Android:
   `wgpu_hal::vulkan::Instance::from_raw` → `wgpu::Instance::from_hal`), but
   the engine has no way to receive it.
 
+This repository now carries the smallest version of the second point as
+[`patches/0010-gpu-front-end-instance.patch`](../patches/0010-gpu-front-end-instance.patch)
+(`gpu::set_instance`, PR draft E below), and the Android app uses it to run
+on Mesa Turnip loaded through libadrenotools ([m7-turnip.md](m7-turnip.md)).
+
 Proposal: `EngineConfig::gpu: GpuChoice` with `Default` (today's
 behaviour), `Backends(wgpu::Backends)`, and `Instance(wgpu::Instance)` (or
 a whole `GpuContext` for a front end that already made a device), plus a
@@ -226,6 +231,33 @@ end that relies on the default fails to save. Suggested wording:
 > `Context.getFilesDir()` and `getCacheDir()`.
 
 A one-line PR; could go with any of the above.
+
+---
+
+## E. PR: `gpu::set_instance`, a front-end supplied wgpu instance
+
+> **Title:** gpu: let a front end supply the wgpu instance (custom Vulkan drivers)
+>
+> `ssx3_ps2::gpu::set_instance(wgpu::Instance) -> bool`, called before the
+> shared device exists (before `Engine::boot`), makes `create_context` use
+> that instance instead of `wgpu::Instance::new(...)`. The adapter choice and
+> the device's features and limits are unchanged; if the given instance has
+> no usable adapter or device, the default instance is used as before (and
+> the reason printed). Without a call nothing changes. 30 lines in
+> `gpu.rs`; no new dependencies.
+>
+> Why: an Android front end can load another Vulkan driver than the
+> phone's, e.g. Mesa Turnip on Adreno through libadrenotools (as Yuzu,
+> Skyline and Winlator do), and wrap it with
+> `wgpu::hal::vulkan::Instance::from_raw` + `wgpu::Instance::from_hal`. The
+> engine owns device creation, so it needs to be handed the instance. On an
+> AYN Thor (Adreno 740) the game runs correctly on Turnip 27.0-devel with
+> this (`docs/m7-turnip.md` of ssx3-rustdroid has numbers). It is the minimal
+> form of C1; an `EngineConfig` field would do as well if you prefer that.
+
+The patch: `patches/0010-gpu-front-end-instance.patch` (test: the app with
+and without a custom driver; the headless reference race is unaffected,
+it never calls it).
 
 ---
 

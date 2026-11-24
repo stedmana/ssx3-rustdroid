@@ -140,7 +140,7 @@ impl Reporter {
             .map(|c| format!("{c}:{}", w.cpus[c]))
             .collect();
         log::info!(
-            "stats: t={:.0} masks_set={sets} fps={:.1} vsyncs/s={:.1} frame_ms p50={:.1} p95={:.1} p99={:.1} max={:.1} over20={} ; game_ms p50={:.1} p95={:.1} p99={:.1} ; {} ; engine_cpu {} ; threads {} ; {}",
+            "stats: t={:.0} masks_set={sets} fps={:.1} vsyncs/s={:.1} frame_ms p50={:.1} p95={:.1} p99={:.1} max={:.1} over20={} ; game_ms p50={:.1} p95={:.1} p99={:.1} ; {} ; engine_cpu {} ; threads {} ; {} ; vk={}",
             self.start.elapsed().as_secs_f64(),
             fps,
             w.vsyncs as f64 / secs,
@@ -156,6 +156,7 @@ impl Reporter {
             cpus.join(","),
             threads,
             self.sys.sample(),
+            crate::vkdriver::label(),
         );
     }
 

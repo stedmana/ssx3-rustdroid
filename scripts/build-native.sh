@@ -8,7 +8,11 @@
 # ABI: x86_64 (the emulator) and/or arm64-v8a (phones); default both.
 # Per-machine settings: scripts/common.sh.
 # Env: CARGO_TARGET_DIR (default target/), JOBS (default: cargo's),
-#      PROFILE (default game), API (minimum Android API, default 29).
+#      PROFILE (default game), API (minimum Android API, default 29),
+#      NO_ADRENOTOOLS=1 (skip libadrenotools: no custom GPU drivers).
+#
+# For arm64-v8a it also builds libadrenotools (scripts/build-adrenotools.sh),
+# which loads a custom Vulkan driver (Mesa Turnip) when one is chosen.
 #
 # The library keeps its symbol table (no debug info in the `game` profile).
 # Debug APKs keep it too (android/app/build.gradle.kts), so panics log
@@ -46,3 +50,11 @@ cargo ndk $targets -P "$API" -o android/app/src/main/jniLibs \
     build --profile "$PROFILE" -p ssx3-rustdroid ${JOBS:+-j "$JOBS"} "$@"
 echo "built$ABIS in $(($(date +%s) - start))s" >&2
 ls -l android/app/src/main/jniLibs/*/libssx3_rustdroid.so >&2
+case "$ABIS" in
+*arm64-v8a*)
+    if [ "${NO_ADRENOTOOLS:-0}" != 1 ]; then
+        "$ROOT/scripts/build-adrenotools.sh" ||
+            echo "warning: libadrenotools did not build: custom GPU drivers will fall back to the system driver" >&2
+    fi
+    ;;
+esac

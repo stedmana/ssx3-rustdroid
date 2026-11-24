@@ -41,10 +41,16 @@ jni = "0.22.4"
 ndk = { version = "0.9", default-features = false, features = ["rwh_06", "audio", "api-level-29"] }
 # Same version as ssx3-decomp: the presenter draws on the engine's device.
 wgpu = "30.0.1"
-# Thread placement and CPU sampling (`sched.rs`, `perf.rs`), dlopen for ADPF.
+# Thread placement and CPU sampling (`sched.rs`, `perf.rs`), dlopen for ADPF
+# and libadrenotools.
 libc = "0.2"
 # The `mimalloc` feature's allocator (C, built with the NDK's clang).
 # `local_dynamic_tls`: this library is dlopened, and bionic refuses a
 # dlopened library with initial-exec TLS (mimalloc's default): "TLS symbol
 # ... using IE access model".
 mimalloc = { version = "0.1.48", default-features = false, features = ["local_dynamic_tls"], optional = true }
+# A custom Vulkan driver (`vkdriver.rs`): the instance is created on the
+# driver's own vkGetInstanceProcAddr. Same version as wgpu-hal 30's.
+ash = { version = "0.38", default-features = false, features = ["std"] }
+# Blocks on wgpu's adapter futures (ready at once on native), as the engine does.
+pollster = "1"

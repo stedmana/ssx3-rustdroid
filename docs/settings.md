@@ -96,6 +96,8 @@ They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
 | `RUSTDROID_AFFINITY` | **used** (M5) | unset = `off`, `auto`, `G/R` | Thread placement (`sched.rs`): `off` (default) leaves it to the system; `auto` keeps the engine's threads off the little cores; `G/R` gives CPU lists for the engine thread and the renderer's threads (`3-7/3-6`). Measured no gain on the Thor. |
 | `RUSTDROID_ADPF` | **used** (M5) | unset = off, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads, target one game frame. Measured no gain on the Thor. |
 | `RUSTDROID_NICE` | **used** (M5) | unset = unchanged, `-20`..`19` | The engine thread's nice value. |
+| `RUSTDROID_VK_DRIVER` | **used** (M7) | unset = the system driver, `system`, or a driver id | The Vulkan driver: a package under `files/drivers/<id>/` (the launcher's **GPU driver** screen installs and chooses them; `vkdriver.rs`, [m7-turnip.md](m7-turnip.md)). The game sets it back to unset when the driver fails to load or crashed the previous start. |
+| `RUSTDROID_VK_DRIVER_ENV` | **used** (M7) | unset = none | Mesa variables for a custom driver, `NAME=value` pairs separated by blanks or `;` (only `FD_`, `TU_`, `IR3_`, `MESA_` names), set before it loads, e.g. `TU_DEBUG=sysmem`. On the settings screen ("GPU driver"). |
 | `RUSTDROID_INPUT` | **used** (M5, measurements) | unset = none | Scripted pad 1 presses by frame, the headless runner's `SSX3_INPUT` format, or `@/path/file` (e.g. `scripts/bra2_input.txt` pushed to the device). |
 
 The reserved keys are already on the settings screen (section "Controls and
@@ -109,3 +111,6 @@ M3. Read them in Rust with `Settings::get(frontend::TOUCH)` etc.
   as an Intent extra and a file descriptor.
 - The memory card: `ssx3-mc0.ps2` next to this file (export/import from the
   launcher).
+- Installed GPU drivers: `files/drivers/<id>/` (`meta.json`, the library,
+  `origin.json`), the start marker `files/drivers/.starting` and the
+  launcher's notice `files/drivers/.notice` ([m7-turnip.md](m7-turnip.md)).

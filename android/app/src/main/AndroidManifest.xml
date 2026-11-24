@@ -29,6 +29,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Only for the GPU driver screen (DriverActivity): the driver projects'
+         release lists on api.github.com and the downloads. The game itself
+         never uses the network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="false"
@@ -61,6 +65,12 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/settings" />
+
+        <!-- Custom Vulkan drivers (Mesa Turnip): installed, chosen, downloaded. -->
+        <activity
+            android:name=".DriverActivity"
+            android:exported="false"
+            android:label="@string/gpu_driver" />
 
         <!-- Keeps the app alive while it copies a disc image (DiscCopier). -->
         <service

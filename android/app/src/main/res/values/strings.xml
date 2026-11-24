@@ -10,6 +10,9 @@
     <string name="reset_settings">Reset all to defaults</string>
     <string name="export_saves">Export saves…</string>
     <string name="import_saves">Import saves…</string>
+    <string name="gpu_driver">GPU driver</string>
+    <string name="download_driver">Download…</string>
+    <string name="import_driver">Import from file…</string>
     <string name="copy_channel">Copying the disc image</string>
     <string name="copy_title">Copying the SSX 3 disc image</string>
     <string name="controls">Controls: a gamepad (buttons by position: bottom = ✕, right = ○, left = □, top = △; sticks, d-pad, triggers = L2/R2) or a keyboard (arrows, X/S/Z/A = ✕/○/□/△, Q/W = L1/R1, 1/2 = L2/R2, Enter = Start, Right Shift = Select). Back puts the game in the background; remove it from Recents to quit.</string>

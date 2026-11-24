@@ -209,6 +209,13 @@ if [ -n "$NDK" ]; then
 else
     need no "NDK $NDK_VERSION" "$sdkmanager_hint"
 fi
+# CMake + Ninja for libadrenotools (custom GPU drivers; scripts/build-adrenotools.sh).
+if command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1 ||
+    ls -d "$SDK"/cmake/*/bin >/dev/null 2>&1; then
+    need ok "CMake and Ninja"
+else
+    need no "CMake and Ninja (for libadrenotools)" "sdkmanager \"cmake;3.31.6\""
+fi
 
 if [ $missing = 1 ]; then
     die "some tools are missing (above)." "Install them, open a new terminal, and run this again." \

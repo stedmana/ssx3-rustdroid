@@ -1,3 +1,6 @@
 [submodule "ssx3"]
 	path = ssx3
 	url = https://github.com/andersfischernielsen/ssx3-decomp
+[submodule "third_party/libadrenotools"]
+	path = third_party/libadrenotools
+	url = https://github.com/bylaws/libadrenotools
