@@ -36,6 +36,7 @@ _Drafted 2026-11-23, against ssx3-decomp `869b2ad`._
 | M3 controls | **done**: gamepads, touch overlay, the Thor's bottom screen as a pad | [controls.md](controls.md), [dual-screen.md](dual-screen.md) |
 | M4 import and polish | **done** (emulator; Thor checks pending: 120 Hz switching, real audio disconnects) | [m4-import-audio.md](m4-import-audio.md), [settings.md](settings.md) |
 | M5 performance and devices | **in progress**: the Adreno 740 device loss is fixed (patch 0001); races run at 27–60 fps on the Thor; next is the asynchronous depth readback | [m5-adreno.md](m5-adreno.md) |
+| M7 custom Vulkan drivers | **done** (Thor): Mesa Turnip through libadrenotools (patch 0010), an in-app driver manager (GitHub downloads, import, choose), crash and load-failure fallback to the system driver | [m7-turnip.md](m7-turnip.md) |
 | M6 upstream and packaging | **in progress**: `scripts/build-apk.sh` (disc to signed release APK, 16 KB checks), release signing with a per-user key, CI (`.github/workflows/ci.yml`), the public README, upstream drafts ([upstream.md](upstream.md)); not sent upstream yet | this plan, M6 below |
 
 Names changed from the draft below: the repository is `ssx3-rustdroid`

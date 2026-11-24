@@ -164,6 +164,17 @@ intro movies, a second player, touch-control options. Every ssx3-decomp option
 (`SSX3_*`) also works in the file. Full list and format:
 [docs/settings.md](docs/settings.md).
 
+## GPU drivers
+
+On Adreno GPUs the game can run on Mesa **Turnip** instead of the phone's own
+Vulkan driver: the launcher's **GPU driver** screen downloads driver packages
+(adrenotools zips) from the GitHub releases of several Turnip projects, or
+imports one from a file, and chooses which one the game uses. If the game
+does not start with a driver, the next start is back on the system driver
+and the launcher says why. The app's INTERNET permission is used for these
+downloads only; the game itself never uses the network. Details:
+[docs/m7-turnip.md](docs/m7-turnip.md).
+
 ## Troubleshooting
 
 - **Logs.** `adb logcat -s ssx3 ssx3-panic RustStdoutStderr wgpu_hal wgpu_core ssx3-launcher ssx3-host ssx3-companion`.
@@ -201,7 +212,7 @@ intro movies, a second player, touch-control options. Every ssx3-decomp option
 
 Next: an asynchronous depth readback (the largest per-frame cost on the
 Thor), thread pinning and performance hints, more devices (Mali, Snapdragon
-8 Elite), possibly Mesa Turnip on Adreno. The plan and the per-milestone
+8 Elite). Mesa Turnip on Adreno is in (M7). The plan and the per-milestone
 records are in [docs/](docs/PLAN.md).
 
 ## Project layout
@@ -213,6 +224,7 @@ records are in [docs/](docs/PLAN.md).
 | `crates/ssx3-headless-android/` | a headless runner for adb (scripted race, RAM dump), used to check the port against the desktop |
 | `android/` | the Gradle project: the launcher, settings, disc import, save transfer (Kotlin), the `NativeActivity` subclass, the second-screen `Presentation` |
 | `patches/` | changes to ssx3-decomp this app needs that are not upstream yet ([README](patches/README.md)) |
+| `third_party/libadrenotools/` | [libadrenotools](https://github.com/bylaws/libadrenotools) (BSD-2) as a git submodule: loads a custom Vulkan driver (`scripts/build-adrenotools.sh`) |
 | `scripts/` | `build-apk.sh` (everything), `build-native.sh`, `apply-patches.sh`, `install-run.sh` (debug build, install, log), `push-iso.sh`, the headless-runner scripts |
 | `docs/` | the plan, milestone records, controls, settings, dual screen, [upstream proposals](docs/upstream.md) |
 
@@ -232,7 +244,8 @@ host tests (input mapping, touch layouts, the disc check, settings).
   [ruffle-android](https://github.com/ruffle-rs/ruffle-android) (Rust + wgpu on
   Android: Gradle, surfaces, AAudio),
   [android-activity](https://github.com/rust-mobile/android-activity) (the
-  `NativeActivity` glue), [ssx3-web](https://github.com/andersfischernielsen/ssx3-web)
+  `NativeActivity` glue), [libadrenotools](https://github.com/bylaws/libadrenotools)
+  (custom Vulkan drivers; ARMSX2's driver manager was the model for ours), [ssx3-web](https://github.com/andersfischernielsen/ssx3-web)
   (the browser front end).
 
 ## License

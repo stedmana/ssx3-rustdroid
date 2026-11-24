@@ -399,7 +399,7 @@ mod android {
         write_notice(
             notice,
             &format!(
-                "The GPU driver \u{201c}{}\u{201d} did not work ({why}), so the game used the system driver. The setting is back on the system driver.",
+                "The GPU driver \u{201c}{}\u{201d} did not work, so the game used the system driver, and the setting is back on it. Reason: {why}.",
                 package.name
             ),
         );
