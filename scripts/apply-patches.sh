@@ -23,8 +23,11 @@ case "${1:-}" in
     ;;
 esac
 if [ $mode = revert ]; then
-    # shellcheck disable=SC2012
-    for p in $(ls -r "$ROOT"/patches/*.patch 2>/dev/null); do
+    set -- # the patches, last first
+    for p in "$ROOT"/patches/*.patch; do
+        [ -f "$p" ] && set -- "$p" "$@"
+    done
+    for p in "$@"; do
         if git -C "$ROOT/ssx3" apply --reverse --check "$p" 2>/dev/null; then
             git -C "$ROOT/ssx3" apply --reverse "$p"
             echo "reverted $(basename "$p")" >&2

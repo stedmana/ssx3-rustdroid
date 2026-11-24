@@ -112,6 +112,14 @@ android {
         }
     }
 
+    lint {
+        // SsxActivity.onBackPressed is only the path before Android 13; from
+        // 13 on an OnBackInvokedCallback handles Back (predictive back).
+        disable += "GestureBackNavigation"
+        // SDK and AGP bumps are deliberate, not lint's call.
+        disable += listOf("OldTargetApi", "GradleDependency", "AndroidGradlePluginVersion")
+    }
+
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false

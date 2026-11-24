@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Sourced by the scripts in scripts/ (the caller sets ROOT, the repo root).
 #
 # Per-machine settings live outside the repository, in
