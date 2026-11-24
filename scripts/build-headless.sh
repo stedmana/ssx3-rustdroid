@@ -5,29 +5,28 @@
 #
 # ABI: arm64-v8a (default), x86_64 (the emulator), or host (this machine's
 # own target, to check the runner against the desktop ssx3-headless).
-# Env: CARGO_TARGET_DIR (default F:\dev\build\android), JOBS (default 24),
+# Per-machine settings: scripts/common.sh.
+# Env: CARGO_TARGET_DIR (default target/), JOBS (default: cargo's),
 #      PROFILE (default game), API (minimum Android API, default 29).
 # Prints the path of the built binary on the last line.
 set -eu
 ABI=${1:-arm64-v8a}
 [ $# -gt 0 ] && shift
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-[ -f /f/dev/env.sh ] && . /f/dev/env.sh
+. "$ROOT/scripts/common.sh"
 # Our engine patches (patches/README.md) go in first.
 "$ROOT/scripts/apply-patches.sh"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-F:\dev\build\android}"
-JOBS=${JOBS:-24}
 PROFILE=${PROFILE:-game}
 API=${API:-29}
 cd "$ROOT"
 start=$(date +%s)
 case "$ABI" in
 host)
-    cargo build --profile "$PROFILE" -p ssx3-headless-android -j "$JOBS" "$@"
+    cargo build --profile "$PROFILE" -p ssx3-headless-android ${JOBS:+-j "$JOBS"} "$@"
     triple=""
     ;;
 arm64-v8a | x86_64 | armeabi-v7a | x86)
-    cargo ndk -t "$ABI" -P "$API" build --profile "$PROFILE" -p ssx3-headless-android -j "$JOBS" "$@"
+    cargo ndk -t "$ABI" -P "$API" build --profile "$PROFILE" -p ssx3-headless-android ${JOBS:+-j "$JOBS"} "$@"
     case "$ABI" in
     arm64-v8a) triple=aarch64-linux-android ;;
     x86_64) triple=x86_64-linux-android ;;

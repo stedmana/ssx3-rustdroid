@@ -1,24 +1,44 @@
 #!/bin/sh
 # Apply patches/*.patch to the ssx3 submodule (ssx3-decomp), in order.
 #
-#   scripts/apply-patches.sh [--check]
+#   scripts/apply-patches.sh [--check | --revert]
 #
 # Each patch is applied once: one that is already in the working tree
 # (it reverse-applies) is skipped, so this is safe to run before every
 # build. A patch that neither applies nor is already there stops the
 # script (the submodule moved on: refresh the patch, see patches/README.md).
 # --check: only report each patch's state (applied / missing), change nothing.
+# --revert: take the applied patches out again, in reverse order (before
+# moving the submodule to another commit; other changes in ssx3/ stay).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-check=0
-[ "${1:-}" = --check ] && check=1
+mode=apply
+case "${1:-}" in
+--check) mode=check ;;
+--revert) mode=revert ;;
+"") ;;
+*)
+    echo "usage: scripts/apply-patches.sh [--check | --revert]" >&2
+    exit 2
+    ;;
+esac
+if [ $mode = revert ]; then
+    # shellcheck disable=SC2012
+    for p in $(ls -r "$ROOT"/patches/*.patch 2>/dev/null); do
+        if git -C "$ROOT/ssx3" apply --reverse --check "$p" 2>/dev/null; then
+            git -C "$ROOT/ssx3" apply --reverse "$p"
+            echo "reverted $(basename "$p")" >&2
+        fi
+    done
+    exit 0
+fi
 status=0
 for p in "$ROOT"/patches/*.patch; do
     [ -f "$p" ] || continue
     name=$(basename "$p")
     if git -C "$ROOT/ssx3" apply --reverse --check "$p" 2>/dev/null; then
-        [ $check = 1 ] && echo "applied  $name"
-    elif [ $check = 1 ]; then
+        [ $mode = check ] && echo "applied  $name"
+    elif [ $mode = check ]; then
         echo "missing  $name"
         status=1
     elif git -C "$ROOT/ssx3" apply --check "$p" 2>/dev/null; then
