@@ -5,10 +5,10 @@
 //!
 //! | Key | Values (default first) | Meaning |
 //! | --- | --- | --- |
-//! | `TOUCH_CONTROLS` | `auto`, `on`, `off` | The on-screen pad over the game. `auto`: shown until a gamepad or keyboard is used, shown again by a touch, and never while the pad is on a second screen. |
-//! | `TOUCH_OPACITY` | `0.5` (0.1–1) | How opaque the on-screen pad is. |
-//! | `TOUCH_SCALE` | `1.0` (0.5–2) | How large the on-screen pad is (the companion screen's pad only shrinks). |
-//! | `DUAL_SCREEN` | `1`, `0` | The pad on a second (presentation) display, e.g. the AYN Thor's bottom screen. Read by `SsxActivity`. |
+//! | `RUSTDROID_TOUCH` (or `TOUCH_CONTROLS`) | `auto`, `on`, `off` | The on-screen pad over the game. `auto`: shown until a gamepad or keyboard is used, shown again by a touch, and never while the pad is on a second screen. |
+//! | `RUSTDROID_TOUCH_OPACITY` (percent, or `TOUCH_OPACITY` 0.1–1) | `50` | How opaque the on-screen pad is. |
+//! | `RUSTDROID_TOUCH_SCALE` (percent, or `TOUCH_SCALE` 0.5–2) | `100` | How large the on-screen pad is (the companion screen's pad only shrinks). |
+//! | `RUSTDROID_DUAL_SCREEN` (or `DUAL_SCREEN`) | unset/`auto`, `off`/`0` | The pad on a second (presentation) display, e.g. the AYN Thor's bottom screen. Read by `SsxActivity`. |
 //! | `PERF_LOG` | `10` (seconds, `0` off) | How often frame pacing (fps, ms per frame, the engine's timing report) goes to logcat. |
 //! | `RUSTDROID_STATS` | `0`, `1` | Detailed frame statistics every 5 s (`stats:` lines: frame-time percentiles, engine timings per window, threads, clocks, GPU load, temperatures; `perf.rs`). |
 //! | `RUSTDROID_AFFINITY` | `off`, `auto`, `G/R` | Thread placement (`sched.rs`): `auto` keeps the engine's threads off the little cores. `G/R`: explicit CPU lists, e.g. `7/3-6`. |
@@ -137,8 +137,22 @@ impl Options {
                 }
             },
         };
+        // The settings screen writes `RUSTDROID_TOUCH*` (percent values);
+        // the older names (`TOUCH_*`, fractions) still work when it's unset.
+        let pct = |key: &str, legacy: &str, lo: f32, hi: f32, default: f32| match s.get(key) {
+            Some(v) if !v.trim().is_empty() => match v.trim().parse::<f32>() {
+                Ok(x) if x.is_finite() => (x / 100.0).clamp(lo, hi),
+                _ => {
+                    log::warn!("{key}={v}: a percentage");
+                    default
+                }
+            },
+            _ => num(legacy, lo, hi, default),
+        };
         let touch = match s
-            .get("TOUCH_CONTROLS")
+            .get("RUSTDROID_TOUCH")
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| s.get("TOUCH_CONTROLS"))
             .map(|v| v.trim().to_ascii_lowercase())
         {
             None => d.touch,
@@ -216,8 +230,14 @@ impl Options {
             map_style,
             map_fps: num("RUSTDROID_MAP_FPS", 5.0, 60.0, d.map_fps),
             touch,
-            opacity: num("TOUCH_OPACITY", 0.1, 1.0, d.opacity),
-            scale: num("TOUCH_SCALE", 0.5, 2.0, d.scale),
+            opacity: pct(
+                "RUSTDROID_TOUCH_OPACITY",
+                "TOUCH_OPACITY",
+                0.1,
+                1.0,
+                d.opacity,
+            ),
+            scale: pct("RUSTDROID_TOUCH_SCALE", "TOUCH_SCALE", 0.5, 2.0, d.scale),
             perf_log: (secs > 0.0).then(|| Duration::from_secs_f32(secs.max(0.5))),
             stats: switch("RUSTDROID_STATS", d.stats),
             affinity,
@@ -247,6 +267,23 @@ mod tests {
         let o = Options::from_settings(&Settings::from_text("PERF_LOG=0\nTOUCH_CONTROLS=on"));
         assert_eq!(o.perf_log, None);
         assert_eq!(o.touch, TouchMode::On);
+        // The settings screen's keys (percent) win over the older ones.
+        let o = Options::from_settings(&Settings::from_text(
+            "RUSTDROID_TOUCH=off
+TOUCH_CONTROLS=on
+RUSTDROID_TOUCH_OPACITY=30
+TOUCH_OPACITY=0.9
+RUSTDROID_TOUCH_SCALE=125
+",
+        ));
+        assert_eq!(o.touch, TouchMode::Off);
+        assert!((o.opacity - 0.3).abs() < 1e-6);
+        assert!((o.scale - 1.25).abs() < 1e-6);
+        let o = Options::from_settings(&Settings::from_text(
+            "RUSTDROID_TOUCH=
+TOUCH_CONTROLS=on",
+        ));
+        assert_eq!(o.touch, TouchMode::On, "empty new key: the old one applies");
     }
 
     #[test]

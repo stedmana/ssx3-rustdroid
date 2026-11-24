@@ -27,12 +27,13 @@ import java.io.File
  * focus, so the physical controls keep reaching the game while the bottom
  * screen is touched.
  *
- * `DUAL_SCREEN=0` in `settings.cfg` turns it off; the pad then shows over the
- * game instead.
+ * `RUSTDROID_DUAL_SCREEN=off` (or the older `DUAL_SCREEN=0`) in `settings.cfg`
+ * turns it off; the pad then shows over the game instead.
  */
 class CompanionScreen(private val activity: Activity) : DisplayManager.DisplayListener {
     private val displays = activity.getSystemService(DisplayManager::class.java)
-    private val enabled = readSetting(activity, "DUAL_SCREEN")?.let { it != "0" } ?: true
+    private val enabled = (readSetting(activity, "RUSTDROID_DUAL_SCREEN") ?: readSetting(activity, "DUAL_SCREEN"))
+        ?.let { it.lowercase() !in setOf("0", "off", "false") } ?: true
     private var presentation: PadPresentation? = null
     private var resumed = false
 

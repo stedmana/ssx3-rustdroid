@@ -92,11 +92,11 @@ They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
 | Key | Status | Values (default first) | Meaning |
 | --- | --- | --- | --- |
 | `RUSTDROID_MATCH_REFRESH` | **used** (M4) | unset = on, `0` | Ask the display for the game rate: `Surface.setFrameRate(SSX3_TICK_HZ, FIXED_SOURCE, CHANGE_FRAME_RATE_ALWAYS)` and `preferredDisplayModeId` = the mode at (or a multiple of) the game rate. The rate the display then runs at goes to `Engine::set_display_hz`. |
-| `RUSTDROID_SHOW_FPS` | reserved (M3) | unset = off, `1` | An FPS / frame-time overlay. |
-| `RUSTDROID_TOUCH` | reserved (M3) | unset = `auto`, `on`, `off` | Touch controls; `auto` hides them while a gamepad is in use. |
-| `RUSTDROID_TOUCH_OPACITY` | reserved (M3) | unset = 60, `30`..`100` | Touch controls' opacity in percent. |
-| `RUSTDROID_TOUCH_SCALE` | reserved (M3) | unset = 100, `75`..`150` | Touch controls' size in percent. |
-| `RUSTDROID_DUAL_SCREEN` | reserved (M3) | unset = `auto`, `off` | Use a second display (AYN Thor) for the touch pad and map (`docs/dual-screen.md`). |
+| `RUSTDROID_SHOW_FPS` | reserved | unset = off, `1` | An FPS / frame-time overlay (not implemented yet; not on the settings screen; `RUSTDROID_STATS` logs fps). |
+| `RUSTDROID_TOUCH` | **used** (M3) | unset = `auto`, `on`, `off` | Touch controls; `auto` hides them while a gamepad is in use (older name: `TOUCH_CONTROLS`). |
+| `RUSTDROID_TOUCH_OPACITY` | **used** (M3) | unset = 50, `10`..`100` | Touch controls' opacity in percent (older name: `TOUCH_OPACITY`, 0.1–1). |
+| `RUSTDROID_TOUCH_SCALE` | **used** (M3) | unset = 100, `50`..`200` | Touch controls' size in percent (older name: `TOUCH_SCALE`, 0.5–2). |
+| `RUSTDROID_DUAL_SCREEN` | **used** (M3) | unset = `auto`, `off` | Use a second display (AYN Thor) for the touch pad and map (`docs/dual-screen.md`). |
 | `RUSTDROID_STATS` | **used** (M5) | unset = off, `1` | Frame statistics in logcat every 5 s (`stats:` lines, tag `ssx3`): fps, frame-time p50/p95/p99, game time, the engine's stage timings per window, per-thread CPU use and CPUs, clocks, GPU load, temperatures (`perf.rs`, [m5-performance.md](m5-performance.md)). |
 | `RUSTDROID_AFFINITY` | **used** (M5) | unset = `off`, `auto`, `G/R` | Thread placement (`sched.rs`): `off` (default) leaves it to the system; `auto` keeps the engine's threads off the little cores; `G/R` gives CPU lists for the engine thread and the renderer's threads (`3-7/3-6`). Measured no gain on the Thor. |
 | `RUSTDROID_ADPF` | **used** (M5) | unset = off, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads, target one game frame. Measured no gain on the Thor. |

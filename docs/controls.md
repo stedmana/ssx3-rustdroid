@@ -118,7 +118,7 @@ the display.
 - Every control accepts touches a little outside its outline (×1.2; ×1.5
   for the stick and d-pad); where they overlap the nearest wins.
 - Multi-touch: every pointer does its own thing; buttons are ORed.
-- **Auto-hide** (`TOUCH_CONTROLS=auto`): the overlay shows at start, hides
+- **Auto-hide** (`RUSTDROID_TOUCH=auto`): the overlay shows at start, hides
   as soon as a gamepad or keyboard changes the pad (what it held is let go),
   and comes back with a touch. That touch only reveals it: it presses
   nothing until it lifts. While a companion screen has the pad, the overlay
@@ -136,16 +136,16 @@ the display.
 
 | Key | Default | |
 | --- | --- | --- |
-| `TOUCH_CONTROLS` | `auto` | `auto`, `on` (always shown), `off` |
-| `TOUCH_OPACITY` | `0.5` | 0.1–1 |
-| `TOUCH_SCALE` | `1.0` | 0.5–2 (the companion pad only shrinks) |
-| `DUAL_SCREEN` | `1` | `0`: never use a second screen for the pad |
+| `RUSTDROID_TOUCH` (or `TOUCH_CONTROLS`) | `auto` | `auto`, `on` (always shown), `off` |
+| `RUSTDROID_TOUCH_OPACITY` (percent; or `TOUCH_OPACITY` 0.1–1) | `50` | 10–100 |
+| `RUSTDROID_TOUCH_SCALE` (percent; or `TOUCH_SCALE` 0.5–2) | `100` | 50–200 (the companion pad only shrinks) |
+| `RUSTDROID_DUAL_SCREEN` (or `DUAL_SCREEN`) | `auto` | `off`: never use a second screen for the pad or map |
 | `PERF_LOG` | `10` | seconds between pacing lines in logcat, `0` off |
 
 Push one with:
 
 ```sh
-printf 'TOUCH_OPACITY=0.6\nPERF_LOG=5\n' > settings.cfg
+printf 'RUSTDROID_TOUCH_OPACITY=60\nPERF_LOG=5\n' > settings.cfg
 adb push settings.cfg /data/local/tmp/ && adb shell run-as io.github.stedmana.ssx3rustdroid \
     cp /data/local/tmp/settings.cfg files/settings.cfg
 ```

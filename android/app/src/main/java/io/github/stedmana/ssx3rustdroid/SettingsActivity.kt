@@ -130,20 +130,19 @@ class SettingsActivity : Activity() {
                 "variables, e.g. TU_DEBUG=sysmem or FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1.",
             "(none)",
         ),
-        Section("Controls and screens", "Reserved: these keys are stored now and used by an upcoming update."),
+        Section("Controls and screens", "Apply at the next game start."),
         Choice(
             "RUSTDROID_TOUCH", "Touch controls", "On-screen pad.",
             listOf("" to "Auto (hidden while a gamepad is used)", "on" to "Always", "off" to "Off"),
         ),
         Choice(
             "RUSTDROID_TOUCH_OPACITY", "Touch controls opacity", "",
-            listOf("" to "60%", "30" to "30%", "45" to "45%", "80" to "80%", "100" to "100%"),
+            listOf("" to "50%", "30" to "30%", "40" to "40%", "60" to "60%", "80" to "80%", "100" to "100%"),
         ),
         Choice(
             "RUSTDROID_TOUCH_SCALE", "Touch controls size", "",
             listOf("" to "100%", "75" to "75%", "125" to "125%", "150" to "150%"),
         ),
-        Choice("RUSTDROID_SHOW_FPS", "Show FPS", "A frame rate overlay.", listOf("" to "Off", "1" to "On")),
         Choice(
             "RUSTDROID_DUAL_SCREEN", "Second screen",
             "Use a second display (AYN Thor) for the touch pad and map.",
