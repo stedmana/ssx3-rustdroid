@@ -42,7 +42,7 @@ impl Probe {
     }
 
     pub fn frame(&mut self, f: u64, ram: &[u8]) {
-        if f % self.every != 0 {
+        if !f.is_multiple_of(self.every) {
             return;
         }
         let ram = Ram::new(ram);

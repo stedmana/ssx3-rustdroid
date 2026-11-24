@@ -53,9 +53,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      # ssx3 only: third_party/libadrenotools is built by
+      # scripts/build-native.sh for the APK, not by these checks.
       - uses: actions/checkout@v7
-        with:
-          submodules: true
+      - name: Submodule ssx3-decomp
+        run: git submodule update --init --depth 1 ssx3
 
       - name: System libraries (ALSA, udev)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
@@ -77,13 +79,13 @@ jobs:
         run: python3 tools/ee_skeleton.py write && python3 tools/setup.py --stubs-only
 
       - name: Format
-        run: cargo fmt --check -p ssx3-rustdroid -p ssx3-headless-android
+        run: cargo fmt --check -p ssx3-rustdroid -p ssx3-headless-android -p ssx3-racemap
 
       - name: Clippy (host)
-        run: cargo clippy --locked --all-targets -p ssx3-rustdroid -p ssx3-headless-android -- -D warnings
+        run: cargo clippy --locked --all-targets -p ssx3-rustdroid -p ssx3-headless-android -p ssx3-racemap -- -D warnings
 
       - name: Tests (host)
-        run: cargo test --locked -p ssx3-rustdroid
+        run: cargo test --locked -p ssx3-rustdroid -p ssx3-racemap
 
       - name: Android NDK and cargo-ndk
         run: |
