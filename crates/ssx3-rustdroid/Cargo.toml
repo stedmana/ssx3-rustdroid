@@ -1,0 +1,32 @@
+[package]
+name = "ssx3-rustdroid"
+description = "SSX 3 on Android: the NativeActivity front end (engine thread, Vulkan presenter, gamepad and keyboard input, lifecycle) around ssx3-engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# NativeActivity loads `libssx3_rustdroid.so` (the `android.app.lib_name`
+# meta-data in the manifest names it).
+name = "ssx3_rustdroid"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+# Everything that touches Android or the game is Android-only, so the
+# platform-independent parts (input mapping, settings file, window handoff,
+# fitting) build and test on the host in seconds: `cargo test -p ssx3-rustdroid`.
+[target.'cfg(target_os = "android")'.dependencies]
+# The game as a library (only the engine: the desktop crate brings winit and
+# gilrs, which have no use here). `ee-threads`: the generated EE code.
+ssx3-engine = { path = "../../ssx3/crates/ssx3-engine", default-features = false, features = ["ee-threads"] }
+# NativeActivity, not GameActivity: GameActivity's C glue drops every motion
+# event that is not from a touchscreen, so stick axes would never arrive.
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"
+jni = "0.22.4"
+log = "0.4"
+# `NativeWindow` (reference-counted ANativeWindow) as a raw-window-handle 0.6 window.
+ndk = { version = "0.9", default-features = false, features = ["rwh_06"] }
+# Same version as ssx3-decomp: the presenter draws on the engine's device.
+wgpu = "30.0.1"

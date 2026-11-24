@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SSX 3 Rustdroid</string>
+    <string name="play">Play</string>
+    <string name="controls">Controls: a gamepad (buttons by position: bottom = ✕, right = ○, left = □, top = △; sticks, d-pad, triggers = L2/R2) or a keyboard (arrows, X/S/Z/A = ✕/○/□/△, Q/W = L1/R1, 1/2 = L2/R2, Enter = Start, Right Shift = Select). Back puts the game in the background; remove it from Recents to quit.</string>
+</resources>

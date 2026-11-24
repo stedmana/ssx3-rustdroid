@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+.kotlin/
+# Built by scripts/build-native.sh: never committed (the library contains
+# code translated from the game).
+app/src/main/jniLibs/

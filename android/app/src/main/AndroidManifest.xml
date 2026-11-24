@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SSX 3 Rustdroid.
+
+  LauncherActivity (the app's process): where the disc image goes, whether it
+  is there, Play. SsxActivity (the ":game" process): the game, a
+  NativeActivity running libssx3_rustdroid.so. The engine boots once per
+  process, so the game has a process of its own: finishing SsxActivity ends
+  it, and the next Play is a cold start from the saves.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The renderer needs compute and vertex-stage storage buffers: Vulkan 1.1.
+         GLES cannot run it. -->
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:version="0x401000"
+        android:required="true" />
+    <uses-feature
+        android:name="android.hardware.gamepad"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:appCategory="game"
+        android:enableOnBackInvokedCallback="true"
+        android:hasCode="true"
+        android:icon="@mipmap/ic_launcher"
+        android:isGame="true"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.Launcher">
+
+        <!-- Game Mode: performance and battery modes, but no downscaling and
+             no FPS override (the OS must not change the render size or rate). -->
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
+
+        <activity
+            android:name=".LauncherActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The game. singleTask: one instance; launching it again brings the
+             running game forward. Landscape either way up. Every
+             configuration change is handled in place (the Activity is never
+             recreated for one). -->
+        <activity
+            android:name=".SsxActivity"
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:process=":game"
+            android:resizeableActivity="true"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Game">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="ssx3_rustdroid" />
+        </activity>
+    </application>
+</manifest>

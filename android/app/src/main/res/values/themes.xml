@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Launcher" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FF4FC3F7</item>
+        <item name="android:windowBackground">#FF101820</item>
+        <item name="android:statusBarColor">#FF101820</item>
+        <item name="android:navigationBarColor">#FF101820</item>
+    </style>
+
+    <!-- The game: black, no bars, under the display cutout. -->
+    <style name="Theme.Game" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+</resources>

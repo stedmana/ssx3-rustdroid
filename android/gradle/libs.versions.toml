@@ -1,0 +1,7 @@
+# Mirrors ruffle-android (2026-11): AGP 9.5 with its built-in Kotlin support,
+# Gradle 9.9.
+[versions]
+agp = "9.5.2"
+
+[plugins]
+androidApplication = { id = "com.android.application", version.ref = "agp" }
