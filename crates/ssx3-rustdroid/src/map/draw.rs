@@ -577,15 +577,19 @@ fn follow(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, s: &Shape, p: &Palette)
         }
         return;
     };
-    // About 200 m from the player to the top of the view.
-    let scale = r[3] * 0.64 / 20_000.0;
+    // The player a fixed way below the centre (68 % down: the look-ahead),
+    // the top of the view `ahead` beyond them: further the faster they go
+    // (`camera.rs`).
+    let ahead = map.follow_ahead();
+    let scale = r[3] * 0.64 / ahead;
     let xf = Xf {
         centre,
         angle,
         scale,
         origin: [r[0] + r[2] / 2.0, r[1] + r[3] * 0.68],
     };
-    let zoom = 2.4;
+    // The track narrows a little as the view zooms out (2.4 at 200 m).
+    let zoom = 2.4 * (20_000.0 / ahead).sqrt().clamp(0.75, 1.15);
     course_lines(c, s, &s.routes, &xf, p, u * zoom, Some(r));
     if let Some((at, dir)) = s.start {
         start_line(

@@ -11,6 +11,7 @@
 //! Plain Rust (no wgpu, no Android), tested on the host; the preview
 //! example (`examples/map_preview.rs`) draws dumps from the headless runner.
 
+pub mod camera;
 pub mod canvas;
 pub mod draw;
 pub mod routes;
@@ -154,6 +155,8 @@ pub struct LiveMap {
     pub markers: Vec<Marker>,
     /// Follow view camera: world centre and screen turn.
     follow: Option<(P2, f32)>,
+    /// Follow view zoom (how far ahead it reaches, following speed).
+    zoom: Option<camera::Zoom>,
     last: Option<f64>,
     /// Trajectory outline (courses without paths), its course, and when it
     /// was last saved.
@@ -240,6 +243,7 @@ impl LiveMap {
             self.status = None;
             self.markers.clear();
             self.follow = None;
+            self.zoom = None;
             self.save_trails(now, true);
             return;
         };
@@ -322,6 +326,19 @@ impl LiveMap {
                 Some((_, ang)) => (p.pos, ang + wrap(want - ang) * ta),
                 None => (p.pos, want),
             });
+            // The zoom, on the player's speed over the snow.
+            let ground = race
+                .riders
+                .iter()
+                .find(|r| r.slot == p.slot)
+                .map(|r| (r.vel[0] * r.vel[0] + r.vel[1] * r.vel[1]).sqrt())
+                .unwrap_or(0.0);
+            match self.zoom.as_mut() {
+                Some(z) => {
+                    z.update(ground, dt);
+                }
+                None => self.zoom = Some(camera::Zoom::new(ground)),
+            }
         }
     }
 
@@ -399,6 +416,11 @@ impl LiveMap {
     /// The follow camera (world centre, screen turn).
     pub fn follow_camera(&self) -> Option<(P2, f32)> {
         self.follow
+    }
+
+    /// How far ahead of the player the follow view reaches (cm).
+    pub fn follow_ahead(&self) -> f32 {
+        self.zoom.map(|z| z.ahead).unwrap_or(camera::target(0.0))
     }
 
     /// A tap at `(x, y)` on a `w`x`h` screen.
