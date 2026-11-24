@@ -48,6 +48,10 @@ use crate::window::WindowSlot;
 /// Stack of the engine thread.
 pub const STACK: usize = 64 << 20;
 
+/// Game frames presented before a custom Vulkan driver counts as started
+/// (its start marker goes): five seconds at 60 Hz.
+const VK_STARTED_FRAMES: u64 = 300;
+
 /// What the session pump tells the engine thread.
 #[derive(Debug)]
 pub enum Msg {
@@ -218,12 +222,21 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
         .defaults()
         .insert("SSX3_ISO".into(), iso.display().to_string());
     crate::settings::app_defaults(&mut settings);
+    // A custom Vulkan driver (RUSTDROID_VK_DRIVER), loaded before the engine
+    // creates its device; None: the system driver.
+    let vk = crate::vkdriver::prepare(&paths.save_root, &settings);
+    // Its compiled pipelines apart from the system driver's: switching
+    // drivers would otherwise throw the cache away each time.
+    let cache_root = match &vk {
+        Some(a) => paths.cache_root.join(format!("vk-{}", a.package.id)),
+        None => paths.cache_root.clone(),
+    };
     // Movies are skipped unless SSX3_SKIP_MOVIES=0 (settings.cfg).
     let t0 = Instant::now();
     let mut engine = Engine::boot(EngineConfig {
         data_root: Some(paths.data_root.clone()),
         save_root: Some(paths.save_root.clone()),
-        cache_root: Some(paths.cache_root.clone()),
+        cache_root: Some(cache_root),
         skip_movies: true,
         // The front end plays the sound: an AAudio stream that survives
         // device changes (`audio.rs`). SSX3_AUDIO in settings.cfg overrides.
@@ -258,6 +271,14 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
             if i.backend != wgpu::Backend::Vulkan {
                 log::warn!("the game wants Vulkan; running on {:?}", i.backend);
             }
+            let custom = vk.filter(|a| a.check_engine(&i));
+            crate::vkdriver::set_label(
+                custom.as_ref().map(|a| a.package.id.as_str()),
+                &i.driver,
+                &i.driver_info,
+            );
+            log::info!("vk driver in use: {}", crate::vkdriver::label());
+            runner.vk = custom;
         }
         None => log::error!("no usable GPU adapter"),
     }
@@ -305,6 +326,8 @@ struct Runner {
     hz_seen: u64,
     /// Scripted presses added to pad 1 (`RUSTDROID_INPUT`, measurements).
     script: Vec<crate::input::script::Press>,
+    /// A custom Vulkan driver whose start marker is still there.
+    vk: Option<crate::vkdriver::Active>,
 }
 
 impl Runner {
@@ -332,6 +355,7 @@ impl Runner {
             focus: true,
             hz_seen: 0,
             script: Vec::new(),
+            vk: None,
         }
     }
 
@@ -520,6 +544,9 @@ impl Runner {
                 return;
             }
             if let Some(ack) = self.quit.take() {
+                if let Some(vk) = self.vk.take() {
+                    vk.started();
+                }
                 log::info!("quit: shutting the engine down");
                 self.presenter = None;
                 engine.shutdown();
@@ -652,6 +679,13 @@ impl Runner {
                 match p.present(image.as_ref(), colour::BLACK, &self.quads) {
                     Ok(()) => {
                         stats.presented();
+                        // The driver started: a few seconds of game images
+                        // (boot, title) went out on it.
+                        if self.vk.is_some() && engine.frames() >= VK_STARTED_FRAMES {
+                            if let Some(vk) = self.vk.take() {
+                                vk.started();
+                            }
+                        }
                         if let Some(r) = recorder.as_mut() {
                             r.presented();
                         }

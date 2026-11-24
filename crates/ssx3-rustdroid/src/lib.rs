@@ -85,6 +85,9 @@ pub mod fit {
 
 pub mod paths;
 
+// M7: custom Vulkan drivers (Mesa Turnip through libadrenotools).
+pub mod vkdriver;
+
 // M4: disc import (ISO 9660 check, the picked image as a descriptor).
 pub mod iso9660;
 pub mod iso_source;

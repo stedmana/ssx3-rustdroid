@@ -35,5 +35,11 @@ jni = "0.22.4"
 ndk = { version = "0.9", default-features = false, features = ["rwh_06", "audio", "api-level-29"] }
 # Same version as ssx3-decomp: the presenter draws on the engine's device.
 wgpu = "30.0.1"
-# Thread placement and CPU sampling (`sched.rs`, `perf.rs`), dlopen for ADPF.
+# Thread placement and CPU sampling (`sched.rs`, `perf.rs`), dlopen for ADPF
+# and libadrenotools.
 libc = "0.2"
+# A custom Vulkan driver (`vkdriver.rs`): the instance is created on the
+# driver's own vkGetInstanceProcAddr. Same version as wgpu-hal 30's.
+ash = { version = "0.38", default-features = false, features = ["std"] }
+# Blocks on wgpu's adapter futures (ready at once on native), as the engine does.
+pollster = "1"

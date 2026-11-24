@@ -138,8 +138,17 @@ pub mod frontend {
     /// Scripted pad presses for measurements (the headless runner's
     /// `SSX3_INPUT` list, or `@file`). Default none.
     pub const INPUT: &str = "RUSTDROID_INPUT";
+    /// The Vulkan driver: a package id under `files/drivers/` (the
+    /// launcher's driver manager), or unset / `system` for the phone's own
+    /// (`vkdriver.rs`). Default unset.
+    pub const VK_DRIVER: &str = "RUSTDROID_VK_DRIVER";
+    /// Mesa switches for a custom driver: `NAME=value` pairs (FD_, TU_,
+    /// IR3_, MESA_ only), set in the environment before it loads.
+    pub const VK_DRIVER_ENV: &str = "RUSTDROID_VK_DRIVER_ENV";
     /// Every front-end key.
     pub const ALL: &[&str] = &[
+        VK_DRIVER,
+        VK_DRIVER_ENV,
         STATS,
         AFFINITY,
         ADPF,
@@ -198,6 +207,21 @@ pub fn update_text(text: &str, changes: &[(&str, Option<&str>)]) -> String {
         }
     }
     out
+}
+
+/// Apply `changes` ([`update_text`]) to `settings.cfg` in `save_root`: written
+/// to `settings.cfg.tmp`, synced and renamed over the file, as the launcher
+/// does (`SettingsFile.kt`).
+pub fn write_changes(save_root: &Path, changes: &[(&str, Option<&str>)]) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = save_root.join(FILE);
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let tmp = save_root.join(format!("{FILE}.tmp"));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(update_text(&old, changes).as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, &path)
 }
 
 /// `KEY=VALUE` lines; blank lines and `#` comments are skipped, whitespace
