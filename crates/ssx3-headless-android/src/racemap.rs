@@ -12,6 +12,8 @@ pub struct Probe {
     every: u64,
     out: Option<std::fs::File>,
     key: Option<u64>,
+    /// The course code last written to the dump.
+    course: Option<String>,
 }
 
 impl Probe {
@@ -35,6 +37,7 @@ impl Probe {
             every,
             out,
             key: None,
+            course: None,
         })
     }
 
@@ -112,6 +115,18 @@ impl Probe {
         }
         if let Some(out) = self.out.as_mut() {
             let mut s = String::new();
+            if let Some(c) = r
+                .course
+                .as_ref()
+                .filter(|c| self.course.as_ref() != Some(&c.code))
+            {
+                self.course = Some(c.code.clone());
+                s.push_str(&format!(
+                    "course {} {}
+",
+                    c.code, c.name
+                ));
+            }
             dump::write_race(&mut s, &r);
             let _ = out.write_all(s.as_bytes());
         }

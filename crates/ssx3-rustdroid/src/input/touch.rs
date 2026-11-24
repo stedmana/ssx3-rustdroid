@@ -84,6 +84,8 @@ pub enum Role {
     Toggle,
     /// The front end's pause (menu) button.
     Menu,
+    /// The companion screen: show the race map instead of the pad.
+    Map,
 }
 
 /// What is drawn on a control.
@@ -285,6 +287,7 @@ impl Layout {
         c.push(rect(Role::Button(pad::R2), d.r2, d.shoulder, "R2"));
         c.push(rect(Role::Button(pad::R1), d.r1, d.shoulder, "R1"));
         c.push(circle(Role::Menu, d.menu.0, d.menu.1, Label::Pause));
+        c.push(rect(Role::Map, d.map, d.map_half, "MAP"));
         c.push(circle(Role::Stick, d.stick.0, d.stick.1, Label::None));
         c.push(circle(Role::DPad, d.dpad.0, d.dpad.1, Label::None));
         let (fx, fy) = at(d.face.0);
@@ -337,6 +340,9 @@ struct CompanionDesign {
     r1: (f32, f32),
     /// Centre and radius.
     menu: ((f32, f32), f32),
+    /// The race map chip: centre and half size.
+    map: (f32, f32),
+    map_half: (f32, f32),
     stick: ((f32, f32), f32),
     dpad: ((f32, f32), f32),
     /// ✕○□△: the diamond's centre, a button's radius, its distance from
@@ -360,6 +366,8 @@ const COMPANION_TALL: CompanionDesign = CompanionDesign {
     r2: (890.0, 85.0),
     r1: (890.0, 220.0),
     menu: ((540.0, 150.0), 66.0),
+    map: (540.0, 290.0),
+    map_half: (78.0, 40.0),
     stick: ((270.0, 560.0), 195.0),
     dpad: ((270.0, 960.0), 165.0),
     face: ((810.0, 560.0), 88.0, 165.0),
@@ -380,6 +388,8 @@ const COMPANION_WIDE: CompanionDesign = CompanionDesign {
     r2: (1070.0, 80.0),
     r1: (1070.0, 205.0),
     menu: ((620.0, 110.0), 62.0),
+    map: (620.0, 240.0),
+    map_half: (78.0, 40.0),
     stick: ((470.0, 830.0), 170.0),
     dpad: ((220.0, 500.0), 150.0),
     face: ((1000.0, 500.0), 78.0, 145.0),
@@ -426,6 +436,8 @@ enum Grab {
 pub enum Event {
     /// The pause (menu) button was touched.
     Menu,
+    /// The map chip was touched (companion screen).
+    Map,
 }
 
 /// One surface's virtual pad.
@@ -491,6 +503,10 @@ impl TouchPad {
                             }
                             Role::Toggle => {
                                 self.toggle_left();
+                                Grab::Nothing
+                            }
+                            Role::Map => {
+                                events.push(Event::Map);
                                 Grab::Nothing
                             }
                         },

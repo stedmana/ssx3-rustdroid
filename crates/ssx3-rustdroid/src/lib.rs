@@ -36,6 +36,7 @@
 //! platform-independent modules), so its unit tests run anywhere.
 
 pub mod input;
+pub mod map;
 pub mod numbers;
 pub mod onscreen;
 pub mod options;

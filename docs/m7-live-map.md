@@ -139,4 +139,88 @@ The reference race with the probe on leaves the reference RAM:
 
 ## 2. The map
 
-(In progress.)
+### Where it shows
+
+The companion screen (the Thor's bottom screen, or any presentation
+display) shows the map **during events** and the touch pad in the menus
+(`RUSTDROID_COMPANION=map`, the default; `pad` keeps the pad). On the map,
+**PAD** switches to the pad for good; on the pad, a **MAP** chip (under the
+pause button) switches back. The physical controls work either way (the map
+takes no pad input), and the map has its own pause button. With no race
+the map screen says so ("NO RACE"); a course without paths shows
+"MAPPING THE COURSE" until trajectories come in.
+
+### Layout
+
+Landscape (1240x1080, the Thor): the map on the left, a 360-unit panel on
+the right with the course name and phase, the **standings** (place,
+character colour chip with initial, name, gap to the leader in metres, or
+FIN), the player's **place and speed**, a **progress strip** (every rider
+on the race from start to the chequered flag, with the distance to go),
+and four buttons: **VIEW** (course / follow), **STYLE** (smooth / pixel),
+**PAD**, pause. Portrait screens put the panel below the map. Rows slide
+when places change.
+
+### Views
+
+- **Course**: the whole course fitted to the map area, turned so that the
+  run goes down the screen (within 35 degrees of straight down) or left to
+  right (level to 55 degrees down, never uphill), whichever shows it
+  larger; top to bottom wins ties. A green band marks the start gate, a
+  chequered band the finish line.
+- **Follow**: about 200 m ahead of the player, **course-up**: the race line
+  ahead of the player points up the screen (the direction from 30 m behind
+  to 80 m ahead along the nearest line), smoothed over 0.35 s; the
+  player's arrow shows where they actually face. Heading-up was tried first
+  and reads badly: a rider turned across the slope (a trick, a wipeout)
+  spins the whole map. Riders off the view are pinned to its edge as small
+  dots (kept clear of the inset). An inset shows the whole course with
+  every rider.
+
+### Styles
+
+- **Smooth** (MK8-like): the track is drawn with the overlay's SDF quads as
+  capsules (a rounded box per segment, corner radius = half width), layer
+  by layer so the joints merge: a dark-blue halo, a near-black border, a
+  shaded underside and the snow lifted a few pixels off it. CPU racing
+  lines away from the race line (shortcuts, alternative streets) are drawn
+  thinner and muted. Riders are discs in their character's colour with the
+  place number; the leader gets a gold rim, the player a white ring, a
+  bigger disc and a heading arrow. Text uses the 5x7 pixel font.
+- **Pixel** (DS-like): the same drawing on a CPU canvas a fifth of the
+  screen (248x216 for 1240x1080), hard edges, whole-pixel lines, text at
+  whole multiples of the font, a dithered backdrop and a limited palette;
+  the presenter uploads it to a texture and scales it up with
+  nearest-neighbour filtering. The panel adapts (place digits, short
+  names, gaps without units, FULL/ZOOM).
+
+One drawing routine (`map/draw.rs`) serves both through the `Canvas`
+trait (`map/canvas.rs`): `QuadCanvas` pushes `Quad`s, `PixelCanvas`
+rasterises.
+
+### Motion
+
+The map reads the race at `RUSTDROID_MAP_FPS` (30) and redraws then.
+Markers ease towards the latest position (time constant 50 ms) so uneven
+sampling never shows; a jump of more than 30 m (a reset) is not animated.
+
+### Settings
+
+| Key | Values (default first) | |
+| --- | --- | --- |
+| `RUSTDROID_COMPANION` | `map`, `pad` | What the second screen shows during races. |
+| `RUSTDROID_MAP_VIEW` | `course`, `follow` | The first view. |
+| `RUSTDROID_MAP_STYLE` | `outline`, `pixel` | The first style. |
+| `RUSTDROID_MAP_FPS` | `30` (5-60) | Map reads and redraws per second. |
+
+The settings screen has the first three ("Race map").
+
+### The design loop
+
+```sh
+sh run_host.sh LABEL     # headless race with RUSTDROID_RACEMAP=60 and a dump
+cargo run --release -p ssx3-rustdroid --example map_preview -- racemap.txt out/ 1240 1080 [frames...]
+```
+
+writes `map-<frame>-<view>-<style>.png` (the Smooth style through a CPU
+port of the overlay shader, blended in sRGB).

@@ -14,11 +14,38 @@
 //!
 //! The pause button (on either pad) pauses the engine: the game image stays,
 //! dimmed, with "PAUSED" over it, until it is touched again.
+//!
+//! The companion screen shows the live race map ([`crate::map`]) instead of
+//! the pad while a race is on (`RUSTDROID_COMPANION=map`, the default), and
+//! the pad in the menus. A `MAP` chip on the pad and a `PAD` button on the
+//! map switch for good; the physical controls work either way.
 
 use crate::input::touch::{Event, Screen, Touch, TouchPad};
 use crate::input::PadState;
+use crate::map::canvas::{PixelCanvas, QuadCanvas};
+use crate::map::{self, Action, LiveMap, Style as MapStyle};
 use crate::options::{Options, TouchMode};
 use crate::ui::{self, Quad, Style};
+
+/// What the companion screen shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionMode {
+    /// The map during races, the pad otherwise.
+    Auto,
+    /// The map (a neutral screen outside races).
+    Map,
+    /// The pad.
+    Pad,
+}
+
+/// What [`OnScreen::companion_draw`] made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionFrame {
+    /// Quads only.
+    Quads,
+    /// The pixel canvas (scaled up, nearest), then the quads over it.
+    Pixels,
+}
 
 #[derive(Debug)]
 pub struct OnScreen {
@@ -33,6 +60,13 @@ pub struct OnScreen {
     /// The same for the overlay (it is drawn every frame anyway; this is
     /// for while the game does not present, i.e. paused).
     main_dirty: bool,
+    pub mode: CompanionMode,
+    /// The race map (read and drawn for the companion screen).
+    pub map: LiveMap,
+    /// Pointers down on the map (a tap acts when it goes down).
+    map_pointers: Vec<i32>,
+    /// The companion showed the map when last drawn.
+    showed_map: bool,
 }
 
 impl OnScreen {
@@ -45,6 +79,45 @@ impl OnScreen {
             paused: false,
             companion_dirty: true,
             main_dirty: true,
+            mode: if opts.companion_map {
+                CompanionMode::Auto
+            } else {
+                CompanionMode::Pad
+            },
+            map: LiveMap::new(opts.map_view, opts.map_style, None),
+            map_pointers: Vec::new(),
+            showed_map: false,
+        }
+    }
+
+    /// Where the map keeps trajectory outlines (app storage).
+    pub fn set_map_store(&mut self, dir: std::path::PathBuf) {
+        let (view, style) = (self.map.view, self.map.style);
+        self.map = LiveMap::new(view, style, Some(dir));
+    }
+
+    /// Whether the companion screen shows the map now.
+    pub fn companion_shows_map(&self) -> bool {
+        self.companion.is_some()
+            && match self.mode {
+                CompanionMode::Auto => self.map.active(),
+                CompanionMode::Map => true,
+                CompanionMode::Pad => false,
+            }
+    }
+
+    /// Whether the map is worth reading (a companion that may show it).
+    pub fn wants_map(&self) -> bool {
+        self.companion.is_some() && self.mode != CompanionMode::Pad
+    }
+
+    /// Read the race for the map (guest RAM, read only); the companion is
+    /// redrawn when it shows the map or starts or stops showing it.
+    pub fn map_update(&mut self, ram: ssx3_racemap::Ram<'_>, now: f64) {
+        self.map.update(ram, now);
+        let shows = self.companion_shows_map();
+        if shows || shows != self.showed_map {
+            self.companion_dirty = true;
         }
     }
 
@@ -106,10 +179,47 @@ impl OnScreen {
 
     /// The companion screen's pointers down now.
     pub fn companion_touches(&mut self, touches: &[Touch]) {
-        let Some(p) = self.companion.as_mut() else {
+        if self.companion.is_none() {
             return;
-        };
+        }
+        if self.companion_shows_map() {
+            let (w, h) = self.companion.as_ref().unwrap().layout().size;
+            let new: Vec<Touch> = touches
+                .iter()
+                .filter(|t| !self.map_pointers.contains(&t.id))
+                .copied()
+                .collect();
+            self.map_pointers = touches.iter().map(|t| t.id).collect();
+            for t in new {
+                match self.map.tap(t.x, t.y, w, h) {
+                    Some(Action::Pad) => {
+                        log::info!("companion: touch pad");
+                        self.mode = CompanionMode::Pad;
+                        // The finger that tapped does not press the pad.
+                        if let Some(p) = self.companion.as_mut() {
+                            p.ignore(touches);
+                        }
+                        self.companion_dirty = true;
+                        return;
+                    }
+                    Some(Action::Pause) => self.events(&[Event::Menu]),
+                    Some(Action::Changed) => self.companion_dirty = true,
+                    None => {}
+                }
+            }
+            return;
+        }
+        self.map_pointers.clear();
+        let p = self.companion.as_mut().unwrap();
         let events = p.update(touches);
+        if events.contains(&Event::Map) {
+            log::info!("companion: race map");
+            self.mode = CompanionMode::Map;
+            self.map_pointers = touches.iter().map(|t| t.id).collect();
+            if let Some(p) = self.companion.as_mut() {
+                p.ignore(touches);
+            }
+        }
         self.events(&events);
         self.companion_dirty = true;
     }
@@ -117,6 +227,7 @@ impl OnScreen {
     fn events(&mut self, events: &[Event]) {
         for e in events {
             match e {
+                Event::Map => {}
                 Event::Menu => {
                     self.paused = !self.paused;
                     log::info!(
@@ -147,11 +258,14 @@ impl OnScreen {
             (Some(p), true) => p.pad(),
             _ => PadState::default(),
         };
-        let companion = self
-            .companion
-            .as_ref()
-            .map(TouchPad::pad)
-            .unwrap_or_default();
+        let companion = match self.companion_shows_map() {
+            true => PadState::default(),
+            false => self
+                .companion
+                .as_ref()
+                .map(TouchPad::pad)
+                .unwrap_or_default(),
+        };
         [main, companion]
     }
 
@@ -172,10 +286,42 @@ impl OnScreen {
         }
     }
 
-    /// What the companion screen shows.
-    pub fn companion_quads(&self, out: &mut Vec<Quad>) {
-        if let Some(p) = self.companion.as_ref() {
+    /// What the companion screen shows: quads, and for the map's Pixel
+    /// style the image in `pixels` (made or resized here).
+    pub fn companion_draw(
+        &mut self,
+        out: &mut Vec<Quad>,
+        pixels: &mut Option<PixelCanvas>,
+    ) -> CompanionFrame {
+        let Some(p) = self.companion.as_ref() else {
+            return CompanionFrame::Quads;
+        };
+        self.showed_map = self.companion_shows_map();
+        if !self.showed_map {
             ui::pad(out, p, self.style(), self.paused);
+            return CompanionFrame::Quads;
+        }
+        let (w, h) = p.layout().size;
+        self.map.paused = self.paused;
+        match self.map.style {
+            MapStyle::Outline => {
+                map::draw::draw(&self.map, &mut QuadCanvas { out }, w, h);
+                CompanionFrame::Quads
+            }
+            MapStyle::Pixel => {
+                let (wu, hu) = (w as u32, h as u32);
+                let size = map::pixel_size(wu, hu);
+                let fits = pixels.as_ref().is_some_and(|c| {
+                    (c.w, c.h, c.pixel as u32) == (wu.div_ceil(size), hu.div_ceil(size), size)
+                });
+                if !fits {
+                    *pixels = Some(map::canvas_for_pixel(wu, hu));
+                }
+                let c = pixels.as_mut().unwrap();
+                map::pixel_backdrop(c);
+                map::draw::draw(&self.map, c, w, h);
+                CompanionFrame::Pixels
+            }
         }
     }
 
@@ -271,6 +417,110 @@ mod tests {
         });
         off.main_size(1920, 1080);
         assert!(!off.overlay_visible());
+    }
+
+    fn race_on(o: &mut OnScreen) {
+        use ssx3_racemap::paths::{Path, Paths};
+        use ssx3_racemap::race::{Phase, Race, Rider};
+        let rider = Rider {
+            slot: 0,
+            human: true,
+            view: 0,
+            actor: false,
+            pos: [0.0; 3],
+            forward: [1.0, 0.0, 0.0],
+            vel: [0.0; 3],
+            rank: 0,
+            dist_to_finish: 1000.0,
+            finished: false,
+            character: Some(0),
+        };
+        let race = Race {
+            phase: Phase::Race,
+            frame: 0,
+            race_ticks: 0,
+            position_mode: 1,
+            riders: vec![rider],
+            course: None,
+        };
+        let paths = Paths {
+            track: vec![Path {
+                points: vec![
+                    [0.0, 0.0, 0.0],
+                    [5000.0, -2000.0, 0.0],
+                    [9000.0, -9000.0, 0.0],
+                ],
+                events: vec![],
+                base: 10_000.0,
+                reset: false,
+            }],
+            ..Default::default()
+        };
+        o.map.feed(Some(race), || Some(Some(paths)), 0.0);
+    }
+
+    #[test]
+    fn the_companion_shows_the_map_during_races() {
+        let mut o = OnScreen::new(Options::default());
+        o.companion_size(Some((1240, 1080)));
+        assert!(!o.companion_shows_map(), "menus: the pad");
+        race_on(&mut o);
+        assert!(o.companion_shows_map());
+        let mut q = Vec::new();
+        let mut px = None;
+        assert_eq!(o.companion_draw(&mut q, &mut px), CompanionFrame::Quads);
+        assert!(!q.is_empty());
+        // The map takes no pad input.
+        let l1 = centre_of(o.companion.as_ref().unwrap(), Role::Button(pad::L1));
+        o.companion_touches(&[l1]);
+        assert_eq!(o.pads()[1], PadState::default());
+        o.companion_touches(&[]);
+        // Style: pixels.
+        let l = crate::map::draw::Layout::new(1240.0, 1080.0);
+        let at = |b| {
+            let r = l.buttons().into_iter().find(|(x, _)| *x == b).unwrap().1;
+            Touch {
+                id: 3,
+                x: r[0] + r[2] / 2.0,
+                y: r[1] + r[3] / 2.0,
+            }
+        };
+        o.companion_touches(&[at(crate::map::Button::Style)]);
+        o.companion_touches(&[]);
+        assert_eq!(o.companion_draw(&mut q, &mut px), CompanionFrame::Pixels);
+        assert!(px.is_some());
+        // Pause from the map.
+        o.companion_touches(&[at(crate::map::Button::Pause)]);
+        o.companion_touches(&[]);
+        assert!(o.paused());
+        o.companion_touches(&[at(crate::map::Button::Pause)]);
+        o.companion_touches(&[]);
+        assert!(!o.paused());
+        // Back to the pad: it works again.
+        o.companion_touches(&[at(crate::map::Button::Pad)]);
+        o.companion_touches(&[]);
+        assert!(!o.companion_shows_map());
+        let l1 = centre_of(o.companion.as_ref().unwrap(), Role::Button(pad::L1));
+        o.companion_touches(&[l1]);
+        assert_eq!(o.pads()[1].buttons, pad::L1);
+        o.companion_touches(&[]);
+        // And the map chip brings the map back.
+        let chip = centre_of(o.companion.as_ref().unwrap(), Role::Map);
+        o.companion_touches(&[chip]);
+        assert!(o.companion_shows_map());
+        assert_eq!(o.pads()[1], PadState::default());
+    }
+
+    #[test]
+    fn the_pad_setting_keeps_the_pad() {
+        let mut o = OnScreen::new(Options {
+            companion_map: false,
+            ..Options::default()
+        });
+        o.companion_size(Some((1240, 1080)));
+        race_on(&mut o);
+        assert!(!o.companion_shows_map());
+        assert!(!o.wants_map());
     }
 
     #[test]

@@ -92,6 +92,10 @@ They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
 | `RUSTDROID_AFFINITY` | **used** (M5) | unset = `off`, `auto`, `G/R` | Thread placement (`sched.rs`): `off` (default) leaves it to the system; `auto` keeps the engine's threads off the little cores; `G/R` gives CPU lists for the engine thread and the renderer's threads (`3-7/3-6`). Measured no gain on the Thor. |
 | `RUSTDROID_ADPF` | **used** (M5) | unset = off, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads, target one game frame. Measured no gain on the Thor. |
 | `RUSTDROID_NICE` | **used** (M5) | unset = unchanged, `-20`..`19` | The engine thread's nice value. |
+| `RUSTDROID_COMPANION` | **used** (M7) | unset = `map`, `pad` | What a second screen (AYN Thor) shows during races: the live race map ([m7-live-map.md](m7-live-map.md)) or the touch pad. Menus always get the pad; a chip on each switches. |
+| `RUSTDROID_MAP_VIEW` | **used** (M7) | unset = `course`, `follow` | The race map's first view. |
+| `RUSTDROID_MAP_STYLE` | **used** (M7) | unset = `outline`, `pixel` | The race map's first style. |
+| `RUSTDROID_MAP_FPS` | **used** (M7) | unset = 30, `5`..`60` | Race map reads and redraws per second. |
 | `RUSTDROID_INPUT` | **used** (M5, measurements) | unset = none | Scripted pad 1 presses by frame, the headless runner's `SSX3_INPUT` format, or `@/path/file` (e.g. `scripts/bra2_input.txt` pushed to the device). |
 
 The reserved keys are already on the settings screen (section "Controls and

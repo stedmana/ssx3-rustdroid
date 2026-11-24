@@ -22,7 +22,7 @@ impl<'a> Ram<'a> {
     /// kseg0/kseg1 and uncached mirrors the game uses. `None` for null,
     /// unaligned-by-`align` or anything outside RAM.
     fn offset(&self, addr: u32, size: u32, align: u32) -> Option<usize> {
-        if addr == 0 || addr % align != 0 {
+        if addr == 0 || !addr.is_multiple_of(align) {
             return None;
         }
         let phys = match addr >> 28 {

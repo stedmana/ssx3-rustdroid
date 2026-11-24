@@ -88,18 +88,19 @@ impl Quad {
 
 /// The overlay shader's instance data, as bytes.
 pub fn as_bytes(quads: &[Quad]) -> Vec<u8> {
-    quads
-        .iter()
-        .flat_map(|q| {
-            q.centre
-                .iter()
-                .chain(&q.half)
-                .chain(&q.colour)
-                .chain(&q.params)
-                .flat_map(|f| f.to_le_bytes())
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    let mut out = Vec::with_capacity(quads.len() * QUAD_BYTES);
+    for q in quads {
+        for f in q
+            .centre
+            .iter()
+            .chain(&q.half)
+            .chain(&q.colour)
+            .chain(&q.params)
+        {
+            out.extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    out
 }
 
 /// The size of one [`Quad`] in [`as_bytes`].

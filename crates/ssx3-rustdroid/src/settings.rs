@@ -138,8 +138,20 @@ pub mod frontend {
     /// Scripted pad presses for measurements (the headless runner's
     /// `SSX3_INPUT` list, or `@file`). Default none.
     pub const INPUT: &str = "RUSTDROID_INPUT";
+    /// What a second screen shows during a race: `map` (default) or `pad`.
+    pub const COMPANION: &str = "RUSTDROID_COMPANION";
+    /// The race map's first view: `course` (default) or `follow`.
+    pub const MAP_VIEW: &str = "RUSTDROID_MAP_VIEW";
+    /// The race map's first style: `outline` (default) or `pixel`.
+    pub const MAP_STYLE: &str = "RUSTDROID_MAP_STYLE";
+    /// Race map redraws per second (default 30).
+    pub const MAP_FPS: &str = "RUSTDROID_MAP_FPS";
     /// Every front-end key.
     pub const ALL: &[&str] = &[
+        COMPANION,
+        MAP_VIEW,
+        MAP_STYLE,
+        MAP_FPS,
         STATS,
         AFFINITY,
         ADPF,
