@@ -23,3 +23,11 @@ saves/
 .vscode/
 *.iml
 .DS_Store
+
+# scripts/build-apk.sh: the ssx3-decomp commit generated/ was made for
+/.ssx3-setup-commit
+
+# Signing keys: yours live in ~/.ssx3-rustdroid/, never here
+*.keystore
+*.jks
+signing.properties
