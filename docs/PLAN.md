@@ -134,6 +134,8 @@ ssx3-android/                    (this repo)
   gamepad input, and has editable layout and opacity, room for L1/R1/L2/R2, and a pause button.
 
 ### M4: data import and app polish
+_Done (emulator): see [m4-import-audio.md](m4-import-audio.md) and
+[settings.md](settings.md). The optional slim pack was not done._
 - **ISO import.** `ACTION_OPEN_DOCUMENT` plus a persisted URI grant, then
   `openFileDescriptor().detachFd()` → Rust `ssx3_core::iso::Source` using `pread` on an
   `Arc<File>`. Validate the `SLUS_207.72` SHA-256 (`1b49d05c…`).
