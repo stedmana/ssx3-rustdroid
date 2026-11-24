@@ -1,6 +1,9 @@
 # AYN Thor: using the second screen (design note)
 
-_Status: design only (no code yet). Written for M2 (2026-11-23); implementation belongs to M3/M4._
+_Written for M2 (2026-11-23). **Implemented in M3** (2026-11-24): the touch pad
+on the bottom screen. The course map and the settings screens are still to
+do. Where the implementation settled an open choice, it says so below
+("M3:")._
 
 The AYN Thor has two touch screens:
 
@@ -11,6 +14,11 @@ The AYN Thor has two touch screens:
 
 The game keeps working the same way on single-screen devices; the bottom
 screen is an extra surface whenever Android reports a second display.
+
+M3 code: `CompanionScreen.kt` (display, Presentation, SurfaceView, touch
+forwarding), `Native.kt` (the JNI calls), `crates/ssx3-rustdroid/src/companion.rs`
+(the second window slot and the touch queue), and the engine thread's
+`service_companion` (presenter, drawing). Controls: `docs/controls.md`.
 
 ## Finding and owning the display
 
@@ -50,8 +58,14 @@ come from Kotlin: an `OnTouchListener` on the Presentation's view forwards
 `(action, pointer id, x, y)` over JNI to Rust, into the same
 `input::touch::TouchPad` the on-screen pad uses on single-screen phones (M3),
 with the bottom surface's size as the coordinate space. The resulting
-`PadState` is merged into pad 1 by `input::Controls::set_touch`, so the
+`PadState` is merged into pad 1 by `input::merge`, so the
 game sees one pad whatever the source.
+
+M3: Kotlin sends each event as *the pointers still down after it*
+(`companionTouchBegin`, `companionTouch(id, x, y)` per pointer,
+`companionTouchEnd`: primitives only, no arrays to marshal). Rust queues the
+events; the engine thread, which owns both touch pads and the surface sizes,
+applies them in order every loop and merges with `input::merge`.
 
 ## Rendering on the bottom screen
 
@@ -80,6 +94,16 @@ dropped its `wgpu::Surface`.
   The likely split: the touch pad and map in Rust/wgpu, the settings screens
   as Views.
 
+  **M3: wgpu in Rust.** The bottom screen is a second `Presenter` on the same
+  device, drawing the same quad list (`ui.rs`, `overlay.rs`) as the overlay,
+  only opaque and laid out for the screen (`Screen::Companion`; a tall and a
+  wide design, chosen by aspect). One drawing and hit-testing code path, no
+  Canvas copy of the pad to keep in sync, and the map can later be drawn
+  from game state on the same device. It is redrawn only when its state
+  changes (a touch, the pause button, a new surface), with `Mailbox` where
+  the surface offers it (else `Immediate`, else FIFO, which at a handful of
+  presents per second does not block the game's loop).
+
 ## What goes there
 
 1. **Touch controls** (M3): the virtual pad, full size, never covering the
@@ -99,7 +123,14 @@ dropped its `wgpu::Surface`.
 | Home / Back | `TerminateWindow` → main surface dropped, engine paused | `onPause` → `dismiss()` → `surfaceDestroyed` → second surface dropped (blocking) |
 | Return | `InitWindow` | shown again |
 | Bottom screen turned off | unchanged | `onDisplayRemoved` → `dismiss()`; touch falls back to the main-screen overlay |
+| Bottom screen off (`Display.STATE_OFF`) | unchanged | `onDisplayChanged` → `dismiss()`; shown again when it turns on |
 | Game ends | process exits | goes with it |
+
+## Settings
+
+`DUAL_SCREEN=0` in `settings.cfg` keeps the pad off any second screen
+(`CompanionScreen` reads it); the overlay then works as on a phone. On by
+default when a presentation display exists.
 
 ## Open questions to check on the device
 

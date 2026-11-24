@@ -1,0 +1,132 @@
+# Controls
+
+_M3, 2026-11-24._ How Android input becomes the PS2's pad 1, and the touch
+controls. Code: `crates/ssx3-rustdroid/src/input/` (mapping, merge, touch
+hit-testing), `onscreen.rs` (visibility, pause), `ui.rs` + `overlay.rs`
+(drawing), `companion.rs` + `CompanionScreen.kt` (second screen).
+
+## Where input comes from
+
+```
+gamepad / keyboard ──key + joystick events──▶ session pump (Controls) ──Msg::Pad──┐
+touchscreen (main) ──pointers down──────────▶ session pump ──────────Msg::Touch──┤
+touchscreen (2nd screen) ──Kotlin Presentation ──JNI──▶ companion queue ─────────┤
+                                                                                 ▼
+                                engine thread: OnScreen (two TouchPads) + input::merge
+                                       ▼
+                                PressLatch ─▶ Engine::set_pad / set_sticks (pad 1)
+```
+
+- **Physical** sources (key events and joystick motion) are read by the
+  session pump (`android_main`'s thread) from NativeActivity's input queue.
+  Each joystick device keeps its own axes; buttons are ORed.
+- **Touch** pointers are sent to the engine thread as *the set of pointers
+  down after each event*; it owns the layouts (it knows the surface sizes)
+  and hit-tests there.
+- **Merge** (`input::merge`): all buttons ORed; each stick from the physical
+  pad if it is deflected there, else from the touch pads.
+- **PressLatch**: a press shorter than a VSync (a tap, `adb shell input
+  keyevent`) is held for 4 VSyncs so the game sees it.
+
+## Physical mapping
+
+Buttons map by **position** (Android's `BUTTON_A` is the bottom face button on
+every standard pad, whatever its label):
+
+| Android | PS2 |
+| --- | --- |
+| `KEYCODE_BUTTON_A` (bottom) | ✕ |
+| `KEYCODE_BUTTON_B` (right) | ○ |
+| `KEYCODE_BUTTON_X` (left) | □ |
+| `KEYCODE_BUTTON_Y` (top) | △ |
+| `KEYCODE_BUTTON_L1` / `R1` | L1 / R1 |
+| `KEYCODE_BUTTON_L2` / `R2` (digital triggers) | L2 / R2 |
+| `AXIS_LTRIGGER` / `AXIS_RTRIGGER`, or `AXIS_BRAKE` / `AXIS_GAS` | L2 / R2: pressed above 0.50, released below 0.35 (hysteresis) |
+| `KEYCODE_BUTTON_THUMBL` / `THUMBR` | L3 / R3 |
+| `KEYCODE_BUTTON_START` / `SELECT` | Start / Select |
+| `KEYCODE_DPAD_*`, or `AXIS_HAT_X` / `AXIS_HAT_Y` (±0.5) | d-pad (`DPAD_CENTER` = ✕) |
+| `AXIS_X` / `AXIS_Y` | left stick |
+| `AXIS_Z` / `AXIS_RZ` (or `AXIS_RX` / `AXIS_RY` when Z/RZ rest) | right stick |
+
+Sticks: −1..1 → 0x00..0xFF with 0x80 centre, a 0.10 dead zone; Android's Y
+axes are already down-positive like the PS2's.
+
+Keyboard (the desktop bindings): arrows = d-pad, X/S/Z/A = ✕/○/□/△, Q/W =
+L1/R1, 1/2 = L2/R2, Enter = Start, Right Shift = Select.
+
+**Not used** (left to Android): `KEYCODE_BACK` (sends the game to the
+background, paused), `KEYCODE_HOME`, `KEYCODE_BUTTON_MODE`, volume keys and
+everything else unmapped. Mapped keys are consumed, so `BUTTON_B` does not
+also act as Back.
+
+### AYN Thor
+
+THOR_DETAILS
+
+## Touch controls
+
+The virtual pad is drawn in Rust, on the same present pass as the game: a
+list of quads (`ui.rs`) drawn by one instanced draw whose fragment shader
+(`overlay.rs`) evaluates a signed distance function per quad (rounded boxes
+and rings, ✕, △, and a 5×7 pixel font for labels), antialiased to the
+pixel. No textures, no Android views, nothing between the game's surface and
+the display.
+
+### Layouts (`input/touch.rs`)
+
+- **Overlay** (main screen, landscape): L2/L1 top left, R2/R1 top right,
+  the left stick bottom left (a `DPAD`/`STICK` chip above it switches it to
+  an 8-way d-pad and back), ✕○□△ bottom right, Select/Start bottom centre,
+  pause top centre. Sized from the screen's short side (1080 units).
+- **Companion** (a screen of its own): the same controls, larger and
+  opaque, with the stick *and* the d-pad and L3/R3. A tall design
+  (1080×1240) and a wide one (1240×1080, DualShock-like) are chosen by the
+  surface's aspect.
+
+### Behaviour
+
+- A pointer belongs to what it first touched until it lifts: the stick
+  follows the thumb anywhere (full deflection at 0.75 of the radius,
+  clamped to the circle), the d-pad reads the direction from its centre (8
+  sectors of 45°, dead centre 25%).
+- A pointer that went down on a button **slides**: it presses whichever
+  button it is over (rolling from ✕ to ○ works).
+- Every control accepts touches a little outside its outline (×1.2; ×1.5
+  for the stick and d-pad); where they overlap the nearest wins.
+- Multi-touch: every pointer does its own thing; buttons are ORed.
+- **Auto-hide** (`TOUCH_CONTROLS=auto`): the overlay shows at start, hides
+  as soon as a gamepad or keyboard changes the pad (what it held is let go),
+  and comes back with a touch. That touch only reveals it: it presses
+  nothing until it lifts. While a companion screen has the pad, the overlay
+  stays off.
+- **Pause** (the ‖ button, on either pad): pauses the engine (no game time,
+  sound silent); the last image stays, dimmed, with "PAUSED" over it; the
+  same button resumes. It is the place the settings menu will hang from.
+
+### Settings (`settings.cfg` in the save folder)
+
+| Key | Default | |
+| --- | --- | --- |
+| `TOUCH_CONTROLS` | `auto` | `auto`, `on` (always shown), `off` |
+| `TOUCH_OPACITY` | `0.5` | 0.1–1 |
+| `TOUCH_SCALE` | `1.0` | 0.5–2 (the companion pad only shrinks) |
+| `DUAL_SCREEN` | `1` | `0`: never use a second screen for the pad |
+| `PERF_LOG` | `10` | seconds between pacing lines in logcat, `0` off |
+
+Push one with:
+
+```sh
+printf 'TOUCH_OPACITY=0.6\nPERF_LOG=5\n' > settings.cfg
+adb push settings.cfg /data/local/tmp/ && adb shell run-as io.github.stedmana.ssx3rustdroid \
+    cp /data/local/tmp/settings.cfg files/settings.cfg
+```
+
+## Tests
+
+`cargo test -p ssx3-rustdroid` (host): the key and axis mapping (positions,
+hysteresis, Z/RZ vs RX/RY, BRAKE/GAS, hat diagonals), two joysticks, the
+merge rule, layouts fitting their surfaces without overlapping, face
+buttons by position, press/release/slide, multi-touch, stick deflection and
+clamping, the 8-way d-pad, the pause button firing once per touch, the
+stick/d-pad toggle, ignored (revealing) pointers, auto-hide, the companion
+taking the pad, glyph bits.
