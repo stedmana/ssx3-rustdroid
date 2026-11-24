@@ -248,7 +248,8 @@ impl ThreadTimes {
                 let Some(tid) = e.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else {
                     continue;
                 };
-                let Some((name, ticks, cpu)) = task_stat(&format!("/proc/self/task/{tid}/stat")) else {
+                let Some((name, ticks, cpu)) = task_stat(&format!("/proc/self/task/{tid}/stat"))
+                else {
                     continue;
                 };
                 let before = match self.last.get(&tid) {
@@ -362,7 +363,14 @@ impl Sys {
     }
 
     fn sample(&self) -> String {
-        let read = |p: &str| -> Option<i64> { std::fs::read_to_string(p).ok()?.trim().split_whitespace().next()?.parse().ok() };
+        let read = |p: &str| -> Option<i64> {
+            std::fs::read_to_string(p)
+                .ok()?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        };
         let mut out = String::from("mhz");
         for (cpu, path) in &self.policies {
             if let Some(khz) = read(path) {

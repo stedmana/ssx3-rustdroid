@@ -172,7 +172,10 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
     let mut runner = Runner::new(rx, slot, opts);
     if let Some(v) = settings.get("RUSTDROID_INPUT") {
         runner.script = crate::input::script::load(&v);
-        log::info!("scripted input: {} presses (RUSTDROID_INPUT)", runner.script.len());
+        log::info!(
+            "scripted input: {} presses (RUSTDROID_INPUT)",
+            runner.script.len()
+        );
     }
     // A picked disc image read in place (SsxActivity handed its descriptor
     // over before the native code started), else an image file.
@@ -633,7 +636,7 @@ impl Runner {
             stats.game += game;
             work += game;
             if let Some(r) = recorder.as_mut() {
-                r.advanced(game, adv.vsyncs as u32);
+                r.advanced(game, adv.vsyncs);
             }
             if !adv.alive {
                 log::error!("the game halted: {:?}", engine.halted());

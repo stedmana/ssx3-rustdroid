@@ -103,7 +103,9 @@ pub const APP_DEFAULTS: &[(&str, &str)] = &[("SSX3_GPU_VU_SKIP", "mat1,mat2")];
 /// Add [`APP_DEFAULTS`] to the settings' defaults (keeping any already set).
 pub fn app_defaults(s: &mut Settings) {
     for (k, v) in APP_DEFAULTS {
-        s.defaults().entry(k.to_string()).or_insert_with(|| v.to_string());
+        s.defaults()
+            .entry(k.to_string())
+            .or_insert_with(|| v.to_string());
     }
 }
 
@@ -313,12 +315,20 @@ mod tests {
         let mut s = Settings::from_text("");
         app_defaults(&mut s);
         assert_eq!(s.get("SSX3_GPU_VU_SKIP").as_deref(), Some("mat1,mat2"));
-        let mut s = Settings::from_text("SSX3_GPU_VU_SKIP=
-");
+        let mut s = Settings::from_text(
+            "SSX3_GPU_VU_SKIP=
+",
+        );
         app_defaults(&mut s);
-        assert_eq!(s.get("SSX3_GPU_VU_SKIP"), None, "empty in the file: the engine's default");
-        let mut s = Settings::from_text("SSX3_GPU_VU_SKIP=mat1
-");
+        assert_eq!(
+            s.get("SSX3_GPU_VU_SKIP"),
+            None,
+            "empty in the file: the engine's default"
+        );
+        let mut s = Settings::from_text(
+            "SSX3_GPU_VU_SKIP=mat1
+",
+        );
         app_defaults(&mut s);
         assert_eq!(s.get("SSX3_GPU_VU_SKIP").as_deref(), Some("mat1"));
     }

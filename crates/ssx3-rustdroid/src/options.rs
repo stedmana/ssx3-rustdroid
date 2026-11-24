@@ -154,13 +154,15 @@ impl Options {
                 d.affinity
             }),
         };
-        let nice = s.get("RUSTDROID_NICE").and_then(|v| match v.trim().parse::<i32>() {
-            Ok(n) => Some(n.clamp(-20, 19)),
-            Err(_) => {
-                log::warn!("RUSTDROID_NICE={v}: a number");
-                None
-            }
-        });
+        let nice = s
+            .get("RUSTDROID_NICE")
+            .and_then(|v| match v.trim().parse::<i32>() {
+                Ok(n) => Some(n.clamp(-20, 19)),
+                Err(_) => {
+                    log::warn!("RUSTDROID_NICE={v}: a number");
+                    None
+                }
+            });
         Self {
             touch,
             opacity: num("TOUCH_OPACITY", 0.1, 1.0, d.opacity),
@@ -209,7 +211,10 @@ RUSTDROID_NICE=-30",
         assert!(!o.adpf);
         assert_eq!(o.nice, Some(-20));
         assert_eq!(Affinity::parse("off"), Some(Affinity::Off));
-        assert_eq!(Affinity::parse("6,7/0-5"), Some(Affinity::Masks(0xc0, 0x3f)));
+        assert_eq!(
+            Affinity::parse("6,7/0-5"),
+            Some(Affinity::Masks(0xc0, 0x3f))
+        );
         assert_eq!(Affinity::parse("7/"), None);
         assert_eq!(Affinity::parse("9-3/1"), None);
     }

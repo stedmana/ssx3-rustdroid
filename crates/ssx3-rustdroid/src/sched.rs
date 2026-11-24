@@ -35,7 +35,9 @@ pub fn clusters() -> Vec<(u32, u64)> {
             }
             break;
         };
-        let Ok(cap) = s.trim().parse::<u32>() else { continue };
+        let Ok(cap) = s.trim().parse::<u32>() else {
+            continue;
+        };
         match by_cap.iter_mut().find(|c| c.0 == cap) {
             Some(c) => c.1 |= 1 << cpu,
             None => by_cap.push((cap, 1 << cpu)),
@@ -96,7 +98,11 @@ pub fn affinity(tid: i32) -> Option<u64> {
         if libc::sched_getaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &mut set) != 0 {
             return None;
         }
-        Some((0..64).filter(|&c| libc::CPU_ISSET(c, &set)).fold(0u64, |m, c| m | 1 << c))
+        Some(
+            (0..64)
+                .filter(|&c| libc::CPU_ISSET(c, &set))
+                .fold(0u64, |m, c| m | 1 << c),
+        )
     }
 }
 
@@ -107,7 +113,10 @@ pub fn engine_thread(nice: Option<i32>) {
     if let Some(n) = nice {
         let r = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, n) };
         let now = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
-        log::info!("engine thread nice {n}: {} (now {now})", if r == 0 { "set" } else { "failed" });
+        log::info!(
+            "engine thread nice {n}: {} (now {now})",
+            if r == 0 { "set" } else { "failed" }
+        );
     }
 }
 
@@ -255,7 +264,10 @@ impl Hint {
             );
             Some(Hint {
                 session,
-                report: std::mem::transmute(report),
+                report: std::mem::transmute::<
+                    *mut c_void,
+                    unsafe extern "C" fn(*mut c_void, i64) -> c_int,
+                >(report),
                 reports: 0,
             })
         }

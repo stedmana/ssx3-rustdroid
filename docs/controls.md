@@ -61,7 +61,31 @@ also act as Back.
 
 ### AYN Thor
 
-THOR_DETAILS
+The built-in controls are one input device, **"Odin Controller"**
+(`/dev/input/event9`, USB `2020:0111`, sources `KEYBOARD | GAMEPAD | JOYSTICK`,
+key layout `/system/usr/keylayout/Vendor_2020_Product_0111.kl`). What it
+reports and where that lands:
+
+| Thor control | Linux event | Android | PS2 |
+| --- | --- | --- | --- |
+| Left stick | `ABS_X`/`ABS_Y` (±32767, flat 15) | `AXIS_X`/`AXIS_Y` | left stick |
+| Right stick | `ABS_Z`/`ABS_RZ` (±32767) | `AXIS_Z`/`AXIS_RZ` | right stick |
+| L2 / R2 (analog) | `ABS_BRAKE` / `ABS_GAS` (0..32767) | `AXIS_BRAKE` / `AXIS_GAS` | L2 / R2 (threshold with hysteresis) |
+| L2 / R2 (digital) | `BTN_TL2` / `BTN_TR2` | `BUTTON_L2` / `BUTTON_R2` | L2 / R2 |
+| D-pad | `BTN_DPAD_*` (and `ABS_HAT0X/Y`) | `DPAD_*` / `AXIS_HAT_X/Y` | d-pad |
+| Face buttons | `BTN_SOUTH`/`EAST`/`NORTH`(0x133)/`WEST`(0x134) | `BUTTON_A`/`B`/`X`/`Y` | ✕ / ○ / □ / △ by Android's convention (A bottom, B right, X left, Y top) |
+| L1 / R1 | `BTN_TL` / `BTN_TR` | `BUTTON_L1` / `BUTTON_R1` | L1 / R1 |
+| Stick clicks | `BTN_THUMBL` / `BTN_THUMBR` | `BUTTON_THUMBL/R` | L3 / R3 |
+| Select / Start | `BTN_SELECT` / `BTN_START` | `BUTTON_SELECT/START` | Select / Start |
+| Home, Back, recents, `BTN_MODE`, volume | | left to Android | — |
+
+The key layout also lists `BUTTON_C`/`BUTTON_Z` (0x132/0x135); the Thor
+doesn't send them. The kernel's `BTN_NORTH` (0x133) is mapped to Android's
+`BUTTON_X`, which is the usual (if confusing) Linux arrangement: AYN's
+firmware sends it for the left face button, so positions come out right. If
+the system's "swap A/B" (Nintendo layout) option is on, ✕ and ○ swap too.
+Verified from the device's descriptors (`getevent -lp`, `dumpsys input`);
+the per-button positions still need a hands-on check.
 
 ## Touch controls
 
