@@ -15,7 +15,9 @@
 //! The same presenter draws the touch controls over the image (a list of
 //! [`Quad`]s, [`crate::overlay`]), and serves the companion screen (AYN
 //! Thor), where there is no image, only controls: that one prefers a
-//! non-blocking present mode so it never holds up the game's frame.
+//! non-blocking present mode so it never holds up the game's frame. The race
+//! map's Pixel style is a small CPU image there ([`Presenter::present_pixels`]),
+//! scaled up with nearest-neighbour filtering.
 
 use ndk::native_window::NativeWindow;
 use wgpu::rwh::{AndroidDisplayHandle, HasWindowHandle, RawDisplayHandle};
@@ -75,6 +77,10 @@ pub struct Presenter {
     view_format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    /// Nearest-neighbour sampling, for pixel art.
+    nearest: wgpu::Sampler,
+    /// The pixel image's texture (made at its size).
+    pixels: Option<(wgpu::Texture, wgpu::TextureView, u32, u32)>,
     painter: Painter,
 }
 
@@ -217,8 +223,16 @@ impl Presenter {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("android-blit-nearest"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
         let painter = Painter::new(&device, view_format, encode);
         Ok(Self {
+            nearest,
+            pixels: None,
             painter,
             surface,
             window,
@@ -256,11 +270,75 @@ impl Presenter {
         Some((w, h))
     }
 
+    /// Draw a `w`x`h` sRGB image (`0xAABBGGRR` words) scaled up with
+    /// nearest-neighbour filtering, centred at its aspect over `clear`, then
+    /// `quads`, and present.
+    pub fn present_pixels(
+        &mut self,
+        w: u32,
+        h: u32,
+        data: &[u32],
+        clear: wgpu::Color,
+        quads: &[Quad],
+    ) -> Result<(), Skipped> {
+        if self.pixels.as_ref().is_none_or(|p| (p.2, p.3) != (w, h)) {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("android-map-pixels"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            self.pixels = Some((texture, view, w, h));
+        }
+        let (texture, view, _, _) = self.pixels.as_ref().unwrap();
+        let bytes: Vec<u8> = data.iter().flat_map(|p| p.to_le_bytes()).collect();
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let image = (view.clone(), w, h);
+        self.present_with(Some(&image), true, clear, quads)
+    }
+
     /// Draw `image` (a view and its size; `None`: only `clear`) centred at
     /// its aspect over `clear`, then `quads` over everything, and present.
     pub fn present(
         &mut self,
         image: Option<&(wgpu::TextureView, u32, u32)>,
+        clear: wgpu::Color,
+        quads: &[Quad],
+    ) -> Result<(), Skipped> {
+        self.present_with(image, false, clear, quads)
+    }
+
+    fn present_with(
+        &mut self,
+        image: Option<&(wgpu::TextureView, u32, u32)>,
+        nearest: bool,
         clear: wgpu::Color,
         quads: &[Quad],
     ) -> Result<(), Skipped> {
@@ -290,7 +368,11 @@ impl Presenter {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        resource: wgpu::BindingResource::Sampler(if nearest {
+                            &self.nearest
+                        } else {
+                            &self.sampler
+                        }),
                     },
                 ],
             })

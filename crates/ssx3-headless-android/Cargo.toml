@@ -15,6 +15,8 @@ path = "src/main.rs"
 # winit and gilrs. `ee-threads` is the generated EE code (guest threads as
 # corosensei coroutines), the same feature set as the desktop headless build.
 ssx3-engine = { path = "../../ssx3/crates/ssx3-engine", default-features = false, features = ["ee-threads"] }
+# The race map's data reader (RUSTDROID_RACEMAP: print it while the race runs).
+ssx3-racemap = { path = "../ssx3-racemap" }
 
 # The `mimalloc` feature's allocator (Android only; C, built with the NDK's
 # clang). As in the app, `--no-default-features` keeps the system's scudo.

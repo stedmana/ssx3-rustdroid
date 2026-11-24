@@ -1478,6 +1478,7 @@ version = "0.1.0"
 dependencies = [
  "mimalloc",
  "ssx3-engine",
+ "ssx3-racemap",
 ]
 
 [[package]]
@@ -1532,6 +1533,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx3-racemap"
+version = "0.1.0"
+
+[[package]]
 name = "ssx3-render"
 version = "0.1.0"
 dependencies = [
@@ -1553,6 +1558,7 @@ dependencies = [
  "ndk",
  "pollster",
  "ssx3-engine",
+ "ssx3-racemap",
  "wgpu",
 ]
 

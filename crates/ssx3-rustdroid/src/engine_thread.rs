@@ -37,7 +37,7 @@ use ssx3_engine::{Audio, Engine, EngineConfig};
 
 use crate::input::touch::Touch;
 use crate::input::{PadState, PressLatch};
-use crate::onscreen::OnScreen;
+use crate::onscreen::{CompanionFrame, OnScreen};
 use crate::options::Options;
 use crate::paths::AppPaths;
 use crate::present::{Pacing, Presenter, Skipped};
@@ -174,6 +174,7 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
     let opts = Options::from_settings(&settings);
     log::info!("front end options: {opts:?}");
     let mut runner = Runner::new(rx, slot, opts);
+    runner.onscreen.set_map_store(paths.save_root.join("maps"));
     if let Some(v) = settings.get("RUSTDROID_INPUT") {
         runner.script = crate::input::script::load(&v);
         log::info!(
@@ -311,6 +312,14 @@ struct Runner {
     onscreen: OnScreen,
     /// Scratch list of overlay quads.
     quads: Vec<Quad>,
+    /// The race map's Pixel style image.
+    pixels: Option<crate::map::canvas::PixelCanvas>,
+    /// When the race map was last read.
+    map_read: Option<Instant>,
+    /// Time spent reading and drawing the map since the last report.
+    /// [read, draw (CPU), present] time.
+    map_time: [Duration; 3],
+    map_draws: u32,
     opts: Options,
     display_hz: Option<f32>,
     quit: Option<SyncSender<()>>,
@@ -346,6 +355,10 @@ impl Runner {
             latch: PressLatch::default(),
             onscreen: OnScreen::new(opts),
             quads: Vec::new(),
+            pixels: None,
+            map_read: None,
+            map_time: [Duration::ZERO; 3],
+            map_draws: 0,
             opts,
             display_hz: None,
             quit: None,
@@ -478,8 +491,23 @@ impl Runner {
             return;
         }
         self.quads.clear();
-        self.onscreen.companion_quads(&mut self.quads);
-        match p.present(None, colour::COMPANION, &self.quads) {
+        let t = Instant::now();
+        let frame = self
+            .onscreen
+            .companion_draw(&mut self.quads, &mut self.pixels);
+        let drawn = t.elapsed();
+        let shown = match (frame, self.pixels.as_ref()) {
+            (CompanionFrame::Pixels, Some(c)) => {
+                p.present_pixels(c.w, c.h, &c.data, colour::COMPANION, &self.quads)
+            }
+            _ => p.present(None, colour::COMPANION, &self.quads),
+        };
+        if self.onscreen.companion_shows_map() {
+            self.map_time[1] += drawn;
+            self.map_time[2] += t.elapsed() - drawn;
+            self.map_draws += 1;
+        }
+        match shown {
             Ok(()) => {}
             Err(Skipped::Lost) => {
                 log::warn!("companion surface lost: making a new one");
@@ -650,6 +678,33 @@ impl Runner {
                 let _ = p.present(None, colour::STOPPED, &[]);
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
+            }
+            // The race map: read the race (guest RAM, read only) at its rate.
+            if self.onscreen.wants_map()
+                && self
+                    .map_read
+                    .is_none_or(|t| t.elapsed().as_secs_f32() >= 1.0 / self.opts.map_fps)
+            {
+                let t = Instant::now();
+                self.map_read = Some(t);
+                self.onscreen.map_update(
+                    ssx3_racemap::Ram::new(&engine.cpu().bus.ram),
+                    start.elapsed().as_secs_f64(),
+                );
+                self.map_time[0] += t.elapsed();
+            }
+            if self.map_draws >= 300 {
+                let ms = |d: Duration| d.as_secs_f64() * 1000.0 / self.map_draws as f64;
+                log::info!(
+                    "race map: per map frame {:.2} ms read, {:.2} ms draw, {:.2} ms present ({} frames, {:?})",
+                    ms(self.map_time[0]),
+                    ms(self.map_time[1]),
+                    ms(self.map_time[2]),
+                    self.map_draws,
+                    self.onscreen.map.style
+                );
+                self.map_time = [Duration::ZERO; 3];
+                self.map_draws = 0;
             }
             let frame = engine.frames();
             engine.set_pad(

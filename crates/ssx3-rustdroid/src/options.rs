@@ -14,9 +14,14 @@
 //! | `RUSTDROID_AFFINITY` | `off`, `auto`, `G/R` | Thread placement (`sched.rs`): `auto` keeps the engine's threads off the little cores. `G/R`: explicit CPU lists, e.g. `7/3-6`. |
 //! | `RUSTDROID_ADPF` | `0`, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads. |
 //! | `RUSTDROID_NICE` | unset, `-20`..`19` | The engine thread's nice value. |
+//! | `RUSTDROID_COMPANION` | `map`, `pad` | What a second screen shows during a race: the live race map (the pad in menus) or always the touch pad. A chip on each switches. |
+//! | `RUSTDROID_MAP_VIEW` | `course`, `follow` | The map's first view: the whole course, or following the player. |
+//! | `RUSTDROID_MAP_STYLE` | `outline`, `pixel` | The map's first style: smooth outlines, or pixel art. |
+//! | `RUSTDROID_MAP_FPS` | `30` (5-60) | How often the map is redrawn while a race runs. |
 
 use std::time::Duration;
 
+use crate::map::{Style as MapStyle, View as MapView};
 use crate::settings::Settings;
 
 /// When the on-screen pad shows over the game.
@@ -91,6 +96,12 @@ pub struct Options {
     pub adpf: bool,
     /// The engine thread's nice value.
     pub nice: Option<i32>,
+    /// A second screen shows the race map during races (else the pad).
+    pub companion_map: bool,
+    pub map_view: MapView,
+    pub map_style: MapStyle,
+    /// Map redraws per second.
+    pub map_fps: f32,
 }
 
 impl Default for Options {
@@ -104,6 +115,10 @@ impl Default for Options {
             affinity: Affinity::Off,
             adpf: false,
             nice: None,
+            companion_map: true,
+            map_view: MapView::Course,
+            map_style: MapStyle::Outline,
+            map_fps: 30.0,
         }
     }
 }
@@ -163,7 +178,43 @@ impl Options {
                     None
                 }
             });
+        let companion_map = match s
+            .get("RUSTDROID_COMPANION")
+            .map(|v| v.trim().to_ascii_lowercase())
+        {
+            None => d.companion_map,
+            Some(v) if v.is_empty() || v == "map" => true,
+            Some(v) if v == "pad" => false,
+            Some(v) => {
+                log::warn!("RUSTDROID_COMPANION={v}: map or pad");
+                d.companion_map
+            }
+        };
+        let map_view = s
+            .get("RUSTDROID_MAP_VIEW")
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| {
+                MapView::parse(&v).unwrap_or_else(|| {
+                    log::warn!("RUSTDROID_MAP_VIEW={v}: course or follow");
+                    d.map_view
+                })
+            })
+            .unwrap_or(d.map_view);
+        let map_style = s
+            .get("RUSTDROID_MAP_STYLE")
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| {
+                MapStyle::parse(&v).unwrap_or_else(|| {
+                    log::warn!("RUSTDROID_MAP_STYLE={v}: outline or pixel");
+                    d.map_style
+                })
+            })
+            .unwrap_or(d.map_style);
         Self {
+            companion_map,
+            map_view,
+            map_style,
+            map_fps: num("RUSTDROID_MAP_FPS", 5.0, 60.0, d.map_fps),
             touch,
             opacity: num("TOUCH_OPACITY", 0.1, 1.0, d.opacity),
             scale: num("TOUCH_SCALE", 0.5, 2.0, d.scale),
@@ -196,6 +247,28 @@ mod tests {
         let o = Options::from_settings(&Settings::from_text("PERF_LOG=0\nTOUCH_CONTROLS=on"));
         assert_eq!(o.perf_log, None);
         assert_eq!(o.touch, TouchMode::On);
+    }
+
+    #[test]
+    fn map_options() {
+        let d = Options::default();
+        assert!(d.companion_map);
+        assert_eq!(
+            (d.map_view, d.map_style),
+            (MapView::Course, MapStyle::Outline)
+        );
+        let o = Options::from_settings(&Settings::from_text(
+            "RUSTDROID_COMPANION=pad
+RUSTDROID_MAP_VIEW=follow
+RUSTDROID_MAP_STYLE=Pixel
+RUSTDROID_MAP_FPS=100",
+        ));
+        assert!(!o.companion_map);
+        assert_eq!(
+            (o.map_view, o.map_style),
+            (MapView::Follow, MapStyle::Pixel)
+        );
+        assert_eq!(o.map_fps, 60.0);
     }
 
     #[test]

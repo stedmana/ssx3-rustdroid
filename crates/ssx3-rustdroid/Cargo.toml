@@ -21,6 +21,8 @@ mimalloc = ["dep:mimalloc"]
 
 [dependencies]
 log = "0.4"
+# The race map's data (riders, course paths) read from guest RAM.
+ssx3-racemap = { path = "../ssx3-racemap" }
 
 # Everything that touches Android or the game is Android-only, so the
 # platform-independent parts (input mapping, settings file, window handoff,

@@ -149,6 +149,20 @@ class SettingsActivity : Activity() {
             "Use a second display (AYN Thor) for the touch pad and map.",
             listOf("" to "Auto", "off" to "Off"),
         ),
+        Section("Race map", "The second screen (AYN Thor) during races. Buttons on the screen switch view, style and the touch pad."),
+        Choice(
+            "RUSTDROID_COMPANION", "Second screen in races",
+            "The live race map (the touch pad in menus), or always the touch pad.",
+            listOf("" to "Race map", "pad" to "Touch pad"),
+        ),
+        Choice(
+            "RUSTDROID_MAP_VIEW", "Map view", "",
+            listOf("" to "Whole course", "follow" to "Follow the player"),
+        ),
+        Choice(
+            "RUSTDROID_MAP_STYLE", "Map style", "",
+            listOf("" to "Smooth", "pixel" to "Pixel art"),
+        ),
     )
 
     private lateinit var values: Map<String, String>

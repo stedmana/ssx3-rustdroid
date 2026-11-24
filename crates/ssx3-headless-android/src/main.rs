@@ -39,6 +39,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod options;
 mod png;
+mod racemap;
 mod run;
 mod script;
 

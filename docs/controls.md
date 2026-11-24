@@ -123,6 +123,11 @@ the display.
   and comes back with a touch. That touch only reveals it: it presses
   nothing until it lifts. While a companion screen has the pad, the overlay
   stays off.
+- **Race map** (companion screen, M7): during events the companion shows
+  the live race map instead of the pad (`RUSTDROID_COMPANION=map`, the
+  default); its **PAD** button brings the pad back, the pad's **MAP** chip
+  (under the pause button) the map. The map takes no pad input; the
+  physical controls work either way. See [m7-live-map.md](m7-live-map.md).
 - **Pause** (the ‖ button, on either pad): pauses the engine (no game time,
   sound silent); the last image stays, dimmed, with "PAUSED" over it; the
   same button resumes. It is the place the settings menu will hang from.

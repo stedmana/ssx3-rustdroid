@@ -108,8 +108,11 @@ dropped its `wgpu::Surface`.
 
 1. **Touch controls** (M3): the virtual pad, full size, never covering the
    game.
-2. **Course map**: the rider's and the opponents' positions on the peak,
-   read from game state each frame (needs addresses from the decomp).
+2. **Course map** (M7, [m7-live-map.md](m7-live-map.md)): during events
+   the bottom screen shows a live race map instead of the pad: the course
+   from the game's own path data, every rider's position and place, the
+   standings; a course view and a follow view, smooth or pixel-art. Read
+   from guest RAM (never written).
 3. **Settings and diagnostics** (M4): the `settings.cfg` options as toggles,
    FPS and frame-time graph (`Engine::timing_report`), the audio state.
 4. When the bottom screen is off or absent, (1) falls back to the overlay on

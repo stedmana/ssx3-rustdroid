@@ -16,7 +16,7 @@ use ssx3_engine::{ssx3_core, ssx3_game, ssx3_iop, ssx3_ps2};
 use ssx3_engine::{Audio, Engine, EngineConfig, EnvSettings};
 
 use crate::options::Options;
-use crate::{png, script};
+use crate::{png, racemap, script};
 
 pub fn run(opts: Options) {
     ssx3_engine::init_paths(opts.data_root.clone(), opts.save_root.clone(), true);
@@ -105,6 +105,7 @@ pub fn run(opts: Options) {
     });
     let mut bench_ms: Vec<f64> = Vec::new();
     let mut ran = 0u64;
+    let mut probe = racemap::Probe::from_env();
     for f in 1..=frames {
         let frame_start = Instant::now();
         if let (Some((from, _)), Some(g)) = (bench, &gfx) {
@@ -147,6 +148,9 @@ pub fn run(opts: Options) {
         }
         let alive = engine.step();
         ran = f;
+        if let Some(p) = probe.as_mut() {
+            p.frame(f, &engine.cpu().bus.ram);
+        }
         // (The desktop calls `ssx3_ee_rt::prof::frame(f)` here: a no-op
         // without the `callprof` feature.)
         if let Some((from, to)) = bench {

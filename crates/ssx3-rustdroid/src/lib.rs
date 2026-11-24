@@ -42,6 +42,7 @@
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub mod input;
+pub mod map;
 pub mod numbers;
 pub mod onscreen;
 pub mod options;
