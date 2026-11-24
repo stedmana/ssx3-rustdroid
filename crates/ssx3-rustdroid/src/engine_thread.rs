@@ -141,7 +141,24 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
     }
     let iso_override = settings.get("SSX3_ISO").map(PathBuf::from);
     let mut runner = Runner::new(rx, slot);
-    let iso = match paths.find_iso(iso_override.as_deref()) {
+    // A picked disc image read in place (SsxActivity handed its descriptor
+    // over before the native code started), else an image file.
+    let picked = crate::bridge::take_disc();
+    let in_place = picked.is_some();
+    let iso = match picked {
+        Some(img) => {
+            log::info!(
+                "disc image: the picked document, read in place ({} bytes)",
+                img.len()
+            );
+            crate::iso_source::install(img);
+            // Only a name now (the engine opens the disc through the opener);
+            // plugins look for other discs next to it.
+            Ok(paths.data_root.join(crate::paths::ISO_NAME))
+        }
+        None => paths.find_iso(iso_override.as_deref()),
+    };
+    let iso = match iso {
         Ok(iso) => iso,
         Err(tried) => {
             log::error!(
@@ -158,7 +175,9 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
             return;
         }
     };
-    log::info!("disc image {}", iso.display());
+    if !in_place {
+        log::info!("disc image {}", iso.display());
+    }
     settings
         .defaults()
         .insert("SSX3_ISO".into(), iso.display().to_string());
@@ -169,13 +188,24 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
         save_root: Some(paths.save_root.clone()),
         cache_root: Some(paths.cache_root.clone()),
         skip_movies: true,
-        audio: Audio::Device,
+        // The front end plays the sound: an AAudio stream that survives
+        // device changes (`audio.rs`). SSX3_AUDIO in settings.cfg overrides.
+        audio: Audio::Pull,
         ..EngineConfig::new(Box::new(settings.into_provider()))
     });
     // Catch-up (SSX3_CATCHUP, on unless set to 0): game time and audio follow
-    // the wall clock when a frame takes too long, as on the desktop.
+    // the wall clock when a frame takes too long, as on the desktop. With
+    // Audio::Pull the stream reports what it holds, so catch-up keeps it fed.
     engine.setting_changed("SSX3_CATCHUP");
     log::info!("booted in {:.1} s", t0.elapsed().as_secs_f64());
+    if ssx3_engine::ssx3_iop::audio::output() == ssx3_engine::ssx3_iop::audio::Output::Pull {
+        runner.audio = Some(crate::audio::AudioOutput::start(paths.cache_root.clone()));
+    } else {
+        log::info!(
+            "audio: {:?} (SSX3_AUDIO)",
+            ssx3_engine::ssx3_iop::audio::output()
+        );
+    }
     runner.ctx = gpu::context();
     match runner.ctx {
         Some(ctx) => {
@@ -218,6 +248,14 @@ struct Runner {
     quit: Option<SyncSender<()>>,
     /// The engine's surface size was set for the current presenter.
     sized: bool,
+    /// The sound output (Audio::Pull), started after boot.
+    audio: Option<crate::audio::AudioOutput>,
+    /// The stream was last told to play.
+    audio_on: bool,
+    /// The audio focus as last applied (`Engine::audio_suspend`/`resume`).
+    focus: bool,
+    /// The last display rate change seen from Kotlin (`bridge`).
+    hz_seen: u64,
 }
 
 impl Runner {
@@ -234,6 +272,10 @@ impl Runner {
             display_hz: None,
             quit: None,
             sized: false,
+            audio: None,
+            audio_on: false,
+            focus: true,
+            hz_seen: 0,
         }
     }
 
@@ -343,6 +385,11 @@ impl Runner {
                 let _ = ack.send(());
                 return;
             }
+            // The display mode Kotlin saw take effect (it may change after
+            // the window appears, when the frame rate request is granted).
+            if let Some(hz) = crate::bridge::take_display_hz(&mut self.hz_seen) {
+                self.display_hz = Some(hz);
+            }
             if let Some(hz) = self.display_hz.take() {
                 let locked = engine.set_display_hz(hz as f64);
                 log::info!(
@@ -361,17 +408,35 @@ impl Runner {
                     log::info!("rendering for a {w}x{h} surface (aspect box {:?})", engine.aspect_box());
                 }
             }
-            // Paused while hidden: no game time passes, the sound is silent.
+            // Paused while hidden: no game time passes, the sound is silent
+            // (and the stream paused).
             if self.showing() == engine.paused() {
                 if self.showing() {
                     log::info!("resume");
                     engine.resume();
-                    engine.audio_resume();
                 } else {
                     log::info!("pause");
                     engine.pause();
-                    engine.audio_suspend();
                     self.latch = PressLatch::default();
+                }
+            }
+            if let Some(a) = &self.audio {
+                if self.audio_on != self.showing() {
+                    self.audio_on = self.showing();
+                    a.set_running(self.audio_on);
+                }
+            }
+            // Another app took the audio (a call, a video): silence while
+            // the game may keep running.
+            let focus = crate::bridge::audio_focus();
+            if focus != self.focus {
+                self.focus = focus;
+                if focus {
+                    log::info!("audio focus back");
+                    engine.audio_resume();
+                } else {
+                    log::info!("audio focus lost: sound suspended");
+                    engine.audio_suspend();
                 }
             }
             if !self.showing() {

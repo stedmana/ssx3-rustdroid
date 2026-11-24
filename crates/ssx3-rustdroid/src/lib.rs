@@ -80,6 +80,13 @@ pub mod iso9660;
 pub mod iso_source;
 pub mod sha256;
 
+// M4: the AAudio output (Audio::Pull) and the JNI calls from the Kotlin
+// activities (disc descriptor, audio focus, display rate, disc check).
+#[cfg(target_os = "android")]
+pub mod audio;
+#[cfg(target_os = "android")]
+pub mod bridge;
+
 #[cfg(target_os = "android")]
 pub mod engine_thread;
 #[cfg(target_os = "android")]

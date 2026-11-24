@@ -26,7 +26,10 @@ android-activity = { version = "0.6.1", features = ["native-activity"] }
 android_logger = "0.15"
 jni = "0.22.4"
 log = "0.4"
-# `NativeWindow` (reference-counted ANativeWindow) as a raw-window-handle 0.6 window.
-ndk = { version = "0.9", default-features = false, features = ["rwh_06"] }
+# `NativeWindow` (reference-counted ANativeWindow) as a raw-window-handle 0.6
+# window; `audio`: the AAudio output stream the game's sound is pulled into
+# (`audio.rs`, Audio::Pull); `api-level-29`: the app's minSdk (AAudio usage
+# and content type are API 28).
+ndk = { version = "0.9", default-features = false, features = ["rwh_06", "audio", "api-level-29"] }
 # Same version as ssx3-decomp: the presenter draws on the engine's device.
 wgpu = "30.0.1"
