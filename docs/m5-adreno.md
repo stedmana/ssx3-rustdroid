@@ -164,7 +164,11 @@ Readings:
   the game thread waits on that. Making it asynchronous (PLAN M5) is the
   first optimisation to try.
 - The typed-frame build is 4.6× the host's. That is CPU-side frame building
-  on the big core.
+  on the big core. (Later found to be mostly placement: started from
+  `adb shell`, the runner's threads also land on the little cores; under
+  `taskset f8` the typed frame is 2.4 ms. And the "waits for the depth" of
+  `SSX3_BENCH` is the whole run's wait over the bench window's frames. See
+  [m5-performance.md](m5-performance.md) §4, Method.)
 
 ## Other settings
 
