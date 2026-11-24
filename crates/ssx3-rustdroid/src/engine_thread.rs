@@ -296,7 +296,8 @@ struct Runner {
     /// When the race map was last read.
     map_read: Option<Instant>,
     /// Time spent reading and drawing the map since the last report.
-    map_time: Duration,
+    /// [read, draw (CPU), present] time.
+    map_time: [Duration; 3],
     map_draws: u32,
     opts: Options,
     display_hz: Option<f32>,
@@ -333,7 +334,7 @@ impl Runner {
             quads: Vec::new(),
             pixels: None,
             map_read: None,
-            map_time: Duration::ZERO,
+            map_time: [Duration::ZERO; 3],
             map_draws: 0,
             opts,
             display_hz: None,
@@ -470,6 +471,7 @@ impl Runner {
         let frame = self
             .onscreen
             .companion_draw(&mut self.quads, &mut self.pixels);
+        let drawn = t.elapsed();
         let shown = match (frame, self.pixels.as_ref()) {
             (CompanionFrame::Pixels, Some(c)) => {
                 p.present_pixels(c.w, c.h, &c.data, colour::COMPANION, &self.quads)
@@ -477,7 +479,8 @@ impl Runner {
             _ => p.present(None, colour::COMPANION, &self.quads),
         };
         if self.onscreen.companion_shows_map() {
-            self.map_time += t.elapsed();
+            self.map_time[1] += drawn;
+            self.map_time[2] += t.elapsed() - drawn;
             self.map_draws += 1;
         }
         match shown {
@@ -661,15 +664,19 @@ impl Runner {
                     ssx3_racemap::Ram::new(&engine.cpu().bus.ram),
                     start.elapsed().as_secs_f64(),
                 );
-                self.map_time += t.elapsed();
+                self.map_time[0] += t.elapsed();
             }
             if self.map_draws >= 300 {
+                let ms = |d: Duration| d.as_secs_f64() * 1000.0 / self.map_draws as f64;
                 log::info!(
-                    "race map: {:.2} ms per map frame (read, draw, present) over {} frames",
-                    self.map_time.as_secs_f64() * 1000.0 / self.map_draws as f64,
-                    self.map_draws
+                    "race map: per map frame {:.2} ms read, {:.2} ms draw, {:.2} ms present ({} frames, {:?})",
+                    ms(self.map_time[0]),
+                    ms(self.map_time[1]),
+                    ms(self.map_time[2]),
+                    self.map_draws,
+                    self.onscreen.map.style
                 );
-                self.map_time = Duration::ZERO;
+                self.map_time = [Duration::ZERO; 3];
                 self.map_draws = 0;
             }
             let frame = engine.frames();
