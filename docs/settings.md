@@ -65,6 +65,13 @@ ignored while a picked image is read in place), `SSX3_MEMCARD`, `SSX3_AUDIO`
 (`0` = no sound; the app uses `pull` by default), `SSX3_FAST_MATH`,
 `SSX3_RENDER_SIZE`, `SSX3_RENDER_SCALE`, the debug switches.
 
+**App defaults for engine keys** (`settings::APP_DEFAULTS`, below the file;
+an empty value in the file restores the engine's default):
+
+| Key | App default | Why |
+| --- | --- | --- |
+| `SSX3_GPU_VU_SKIP` | `mat1,mat2` | The Bezier terrain's VU1 programs on the CPU instead of the GPU: on the Adreno 740 they kept the GPU saturated (27–47 fps in a race); on the CPU the race holds 60 fps ([m5-performance.md](m5-performance.md)). |
+
 Upstream has **no draw-distance option**; the "modern graphics" toggles above
 are the full set (`ssx3/docs/plans/modern-graphics.md`).
 

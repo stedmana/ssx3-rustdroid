@@ -89,6 +89,24 @@ impl Settings {
     }
 }
 
+/// Engine settings whose default the app changes (below `settings.cfg`, so
+/// the file overrides them; an empty value there restores the engine's).
+///
+/// - `SSX3_GPU_VU_SKIP=mat1,mat2`: the Bezier terrain's VU1 programs run on
+///   the CPU (the renderer's VU threads) instead of as GPU vertex programs.
+///   On the Adreno 740 the GPU programs (`vs_bezier`) kept the GPU 97% busy
+///   at its top clock and the Metro City race at 27–47 fps; on the CPU the
+///   race holds 60 fps with the GPU half idle, for about half a mid core
+///   (`docs/m5-performance.md`). The other programs stay on the GPU.
+pub const APP_DEFAULTS: &[(&str, &str)] = &[("SSX3_GPU_VU_SKIP", "mat1,mat2")];
+
+/// Add [`APP_DEFAULTS`] to the settings' defaults (keeping any already set).
+pub fn app_defaults(s: &mut Settings) {
+    for (k, v) in APP_DEFAULTS {
+        s.defaults().entry(k.to_string()).or_insert_with(|| v.to_string());
+    }
+}
+
 /// The front end's own keys (`docs/settings.md`). Switches are `1`/`0`;
 /// unset is the default.
 pub mod frontend {
@@ -287,6 +305,21 @@ mod tests {
         }
         let text = update_text("", &[("K", Some("two\nlines"))]);
         assert_eq!(parse(&text)["K"], "two lines");
+    }
+
+    #[test]
+    fn app_defaults_sit_below_the_file() {
+        let mut s = Settings::from_text("");
+        app_defaults(&mut s);
+        assert_eq!(s.get("SSX3_GPU_VU_SKIP").as_deref(), Some("mat1,mat2"));
+        let mut s = Settings::from_text("SSX3_GPU_VU_SKIP=
+");
+        app_defaults(&mut s);
+        assert_eq!(s.get("SSX3_GPU_VU_SKIP"), None, "empty in the file: the engine's default");
+        let mut s = Settings::from_text("SSX3_GPU_VU_SKIP=mat1
+");
+        app_defaults(&mut s);
+        assert_eq!(s.get("SSX3_GPU_VU_SKIP").as_deref(), Some("mat1"));
     }
 
     #[test]

@@ -214,6 +214,7 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
     settings
         .defaults()
         .insert("SSX3_ISO".into(), iso.display().to_string());
+    crate::settings::app_defaults(&mut settings);
     // Movies are skipped unless SSX3_SKIP_MOVIES=0 (settings.cfg).
     let t0 = Instant::now();
     let mut engine = Engine::boot(EngineConfig {
