@@ -7,6 +7,8 @@
 use ssx3_racemap::paths::Paths;
 use ssx3_racemap::trail::Trails;
 
+use super::routes::{self, Route};
+
 pub type P2 = [f32; 2];
 
 /// What is drawn of the course.
@@ -15,8 +17,10 @@ pub struct Shape {
     /// The race line and its branches (track paths), or trajectory lines.
     pub lines: Vec<Vec<P2>>,
     /// The CPU racing lines that leave the race line (alternative routes),
-    /// drawn thinner.
-    pub routes: Vec<Vec<P2>>,
+    /// thinned out at the follow view's scale ([`routes`]), drawn thinner.
+    pub routes: Vec<Route>,
+    /// The same at the course view's scale (fewer, coarser).
+    pub overview: Vec<Route>,
     /// The start: where the race line begins and its direction.
     pub start: Option<(P2, P2)>,
     /// The finish line and the race line's direction there.
@@ -97,10 +101,6 @@ fn near(lines: &[Vec<P2>], p: P2) -> f32 {
         .fold(f32::INFINITY, f32::min)
 }
 
-/// AI racing lines further than this from the race line count as an
-/// alternative route (cm).
-const ROUTE_GAP: f32 = 2500.0;
-
 impl Shape {
     /// From the course's own paths.
     pub fn from_paths(paths: &Paths) -> Self {
@@ -151,41 +151,30 @@ impl Shape {
             }
             s.length = t.base;
         }
-        // CPU racing lines away from the race line: shortcuts and
-        // alternative routes.
-        for a in paths.ai.iter().filter(|a| !a.reset) {
-            let pts: Vec<P2> =
-                simplify(&a.points.iter().map(|p| xy(*p)).collect::<Vec<_>>(), 150.0);
-            if pts.len() < 2 {
-                continue;
-            }
-            // Keep the stretches that are away from the race line.
-            let mut run: Vec<P2> = Vec::new();
-            for p in &pts {
-                if near(&s.lines, *p) > ROUTE_GAP {
-                    if run.is_empty() {
-                        // Start the route where it leaves the line.
-                        if let Some(prev) = pts.iter().take_while(|q| !std::ptr::eq(*q, p)).last() {
-                            run.push(*prev);
-                        }
-                    }
-                    run.push(*p);
-                } else if !run.is_empty() {
-                    run.push(*p);
-                    if run.len() >= 3 {
-                        s.routes.push(std::mem::take(&mut run));
-                    } else {
-                        run.clear();
-                    }
-                }
-            }
-            if run.len() >= 3 {
-                s.routes.push(run);
-            }
-        }
+        // CPU racing lines away from the race line (shortcuts and
+        // alternative routes), thinned out for each view.
+        let ai: Vec<Vec<P2>> = paths
+            .ai
+            .iter()
+            .filter(|a| !a.reset)
+            .map(|a| simplify(&a.points.iter().map(|p| xy(*p)).collect::<Vec<_>>(), 150.0))
+            .filter(|l| l.len() >= 2)
+            .collect();
         if s.lines.is_empty() {
-            // No track paths (freestyle): the racing lines are the course.
-            s.lines = std::mem::take(&mut s.routes);
+            // No track paths (freestyle): the racing lines, merged, are the
+            // course.
+            s.lines = routes::routes(&[], &ai, &routes::Params::FOLLOW)
+                .into_iter()
+                .map(|r| r.points)
+                .collect();
+        } else {
+            s.routes = routes::routes(&s.lines, &ai, &routes::Params::FOLLOW);
+            // The course view's scale on a typical screen (the Thor's map
+            // area), from the race line alone.
+            let cm_per_px = fit_course(&s, [0.0, 0.0, 884.0, 1080.0], 56.0)
+                .map(|xf| 1.0 / xf.scale.max(1e-6))
+                .unwrap_or(200.0);
+            s.overview = routes::routes(&s.lines, &ai, &routes::Params::course(cm_per_px));
         }
         s
     }
@@ -274,9 +263,12 @@ impl Shape {
         (len(dir) > 100.0).then(|| norm(dir))
     }
 
-    /// Every point, for fitting.
+    /// Every point the course view shows, for fitting.
     pub fn points(&self) -> impl Iterator<Item = &P2> {
-        self.lines.iter().chain(&self.routes).flatten()
+        self.lines
+            .iter()
+            .flatten()
+            .chain(self.overview.iter().flat_map(|r| &r.points))
     }
 }
 

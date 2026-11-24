@@ -13,6 +13,7 @@
 
 pub mod canvas;
 pub mod draw;
+pub mod routes;
 pub mod shape;
 
 use std::path::PathBuf;
@@ -330,14 +331,18 @@ impl LiveMap {
             return;
         }
         self.key = key;
+        let t = std::time::Instant::now();
         self.shape = p.as_ref().map(Shape::from_paths).filter(|s| !s.is_empty());
         self.trails_course = None;
         if let Some(s) = &self.shape {
             log::info!(
-                "race map: course paths {:016x}: {} lines, {} routes",
+                "race map: course paths {:016x}: {} lines, {} side routes ({} major), {} in the course view ({:.1} ms)",
                 key.unwrap_or(0),
                 s.lines.len(),
-                s.routes.len()
+                s.routes.len(),
+                s.routes.iter().filter(|r| r.major).count(),
+                s.overview.len(),
+                t.elapsed().as_secs_f64() * 1000.0
             );
         }
     }

@@ -2,6 +2,7 @@
 //! palettes, and one drawing routine for both canvases.
 
 use super::canvas::{Align, Canvas, Rgba};
+use super::routes::Route;
 use super::shape::{fit_course, Rect, Shape, Xf, P2};
 use super::{Button, LiveMap, Marker, Style, View};
 use ssx3_racemap::race::{Phase, CHARACTERS};
@@ -102,6 +103,8 @@ pub struct Palette {
     pub snow: Rgba,
     pub shade: Rgba,
     pub route: Rgba,
+    /// Minor side routes.
+    pub route_minor: Rgba,
     pub text: Rgba,
     pub muted: Rgba,
     pub dark: Rgba,
@@ -125,6 +128,7 @@ pub const OUTLINE: Palette = Palette {
     snow: [0.93, 0.96, 1.0, 1.0],
     shade: [0.62, 0.71, 0.84, 1.0],
     route: [0.44, 0.54, 0.69, 1.0],
+    route_minor: [0.27, 0.34, 0.45, 1.0],
     text: [0.94, 0.96, 0.99, 1.0],
     muted: [0.55, 0.63, 0.76, 1.0],
     dark: [0.03, 0.04, 0.07, 1.0],
@@ -146,6 +150,7 @@ pub const PIXEL: Palette = Palette {
     snow: [1.0, 1.0, 1.0, 1.0],
     shade: [0.55, 0.65, 0.90, 1.0],
     route: [0.45, 0.56, 0.88, 1.0],
+    route_minor: [0.30, 0.38, 0.66, 1.0],
     text: [1.0, 1.0, 1.0, 1.0],
     muted: [0.60, 0.70, 0.95, 1.0],
     dark: [0.02, 0.02, 0.06, 1.0],
@@ -314,7 +319,7 @@ fn backdrop(c: &mut dyn Canvas, l: &Layout, p: &Palette) {
 /// The course: halo, border, shadow and snow, then the start and finish.
 /// `zoom` scales the widths (the follow view draws wider).
 fn course(c: &mut dyn Canvas, s: &Shape, xf: &Xf, p: &Palette, u: f32, zoom: f32) {
-    course_lines(c, s, xf, p, u * zoom, None);
+    course_lines(c, s, &s.overview, xf, p, u * zoom, None);
     if let Some((at, dir)) = s.start {
         start_line(
             c,
@@ -335,62 +340,74 @@ fn course(c: &mut dyn Canvas, s: &Shape, xf: &Xf, p: &Palette, u: f32, zoom: f32
     }
 }
 
-fn course_lines(c: &mut dyn Canvas, s: &Shape, xf: &Xf, p: &Palette, u: f32, clip: Option<Rect>) {
-    let segs = |lines: &Vec<Vec<P2>>| -> Vec<(P2, P2)> {
+/// The race line (full width, layered) and `routes` (flat: thinner, and
+/// thinner and dimmer still for the minor ones), under it.
+#[allow(clippy::too_many_arguments)]
+fn course_lines(
+    c: &mut dyn Canvas,
+    s: &Shape,
+    routes: &[Route],
+    xf: &Xf,
+    p: &Palette,
+    u: f32,
+    clip: Option<Rect>,
+) {
+    let visible = |w: &[P2]| -> bool {
+        let Some(r) = clip else { return true };
+        let m = 60.0 * u;
+        let (x0, x1) = (w[0][0].min(w[1][0]), w[0][0].max(w[1][0]));
+        let (y0, y1) = (w[0][1].min(w[1][1]), w[0][1].max(w[1][1]));
+        !(x1 < r[0] - m || x0 > r[0] + r[2] + m || y1 < r[1] - m || y0 > r[1] + r[3] + m)
+    };
+    let segs = |lines: &mut dyn Iterator<Item = &Vec<P2>>| -> Vec<(P2, P2)> {
         let mut out = Vec::new();
         for l in lines {
             let pts: Vec<P2> = l.iter().map(|q| xf.apply(*q)).collect();
             for w in pts.windows(2) {
-                if let Some(r) = clip {
-                    let m = 60.0 * u;
-                    let (x0, x1) = (w[0][0].min(w[1][0]), w[0][0].max(w[1][0]));
-                    let (y0, y1) = (w[0][1].min(w[1][1]), w[0][1].max(w[1][1]));
-                    if x1 < r[0] - m
-                        || x0 > r[0] + r[2] + m
-                        || y1 < r[1] - m
-                        || y0 > r[1] + r[3] + m
-                    {
-                        continue;
-                    }
+                if visible(w) {
+                    out.push((w[0], w[1]));
                 }
-                out.push((w[0], w[1]));
             }
         }
         out
     };
-    let main = segs(&s.lines);
-    let routes = segs(&s.routes);
+    let main = segs(&mut s.lines.iter());
+    let major = segs(&mut routes.iter().filter(|r| r.major).map(|r| &r.points));
+    let minor = segs(&mut routes.iter().filter(|r| !r.major).map(|r| &r.points));
     let t = p.track * u;
-    let rt = (t * 0.42).max(c.unit() * 0.5);
+    let px = c.unit();
+    let rt = (t * 0.36).max(px * 0.5);
+    let rm = (t * 0.2).max(px * 0.5);
     let e = p.edge * u;
     let halo = p.halo * u;
     let drop = p.drop * u;
-    // Layer by layer over every segment, so joints merge into one shape.
+    // Side routes first, flat, so the race line covers where they join.
+    for (a, b) in minor.iter() {
+        c.capsule(*a, *b, rm + (e * 0.5).max(px * 0.5), p.border);
+    }
+    for (a, b) in minor.iter() {
+        c.capsule(*a, *b, rm, p.route_minor);
+    }
+    for (a, b) in major.iter() {
+        c.capsule(*a, *b, rt + (e * 0.7).max(px * 0.5), p.border);
+    }
+    for (a, b) in major.iter() {
+        c.capsule(*a, *b, rt, p.route);
+    }
+    // The race line layer by layer over every segment, so joints merge into
+    // one shape.
     if halo > 0.0 {
-        for (a, b) in routes.iter() {
-            c.capsule(*a, *b, rt + e + halo, p.glow);
-        }
         for (a, b) in main.iter() {
             c.capsule(*a, *b, t + e + halo, p.glow);
         }
     }
-    for (a, b) in routes.iter() {
-        c.capsule(*a, *b, rt + e, p.border);
-    }
     for (a, b) in main.iter() {
         c.capsule(*a, *b, t + e, p.border);
-    }
-    for (a, b) in routes.iter() {
-        c.capsule(*a, *b, rt, p.shade);
     }
     for (a, b) in main.iter() {
         c.capsule(*a, *b, t, p.shade);
     }
     // The snow, lifted up a little off its shaded underside.
-    for (a, b) in routes.iter() {
-        let (a, b) = ([a[0], a[1] - drop * 0.5], [b[0], b[1] - drop * 0.5]);
-        c.capsule(a, b, (rt - drop * 0.4).max(c.unit() * 0.5), p.route);
-    }
     for (a, b) in main.iter() {
         let (a, b) = ([a[0], a[1] - drop], [b[0], b[1] - drop]);
         c.capsule(a, b, (t - drop * 0.5).max(u), p.snow);
@@ -569,7 +586,7 @@ fn follow(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, s: &Shape, p: &Palette)
         origin: [r[0] + r[2] / 2.0, r[1] + r[3] * 0.68],
     };
     let zoom = 2.4;
-    course_lines(c, s, &xf, p, u * zoom, Some(r));
+    course_lines(c, s, &s.routes, &xf, p, u * zoom, Some(r));
     if let Some((at, dir)) = s.start {
         start_line(
             c,
@@ -615,7 +632,8 @@ fn follow(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, s: &Shape, p: &Palette)
             drop: 0.0,
             ..*p
         };
-        course_lines(c, s, &ixf, &mini, u * 0.4, None);
+        let major: Vec<Route> = s.overview.iter().filter(|r| r.major).cloned().collect();
+        course_lines(c, s, &major, &ixf, &mini, u * 0.4, None);
         if let Some((at, dir)) = s.finish {
             checkered(
                 c,

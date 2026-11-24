@@ -39,6 +39,34 @@ fn main() {
         d.paths.ai.len(),
         d.races.len()
     );
+    let t = std::time::Instant::now();
+    let shape = ssx3_rustdroid::map::shape::Shape::from_paths(&d.paths);
+    eprintln!(
+        "shape: {} lines, {} side routes ({} major), {} in the course view ({} major); {:.1} ms",
+        shape.lines.len(),
+        shape.routes.len(),
+        shape.routes.iter().filter(|r| r.major).count(),
+        shape.overview.len(),
+        shape.overview.iter().filter(|r| r.major).count(),
+        t.elapsed().as_secs_f64() * 1000.0
+    );
+    if let Some(xf) =
+        ssx3_rustdroid::map::shape::fit_course(&shape, [0.0, 0.0, 884.0, 1080.0], 56.0)
+    {
+        eprintln!("  course view: {:.2} m per pixel", 0.01 / xf.scale);
+    }
+    for (name, rs) in [("follow", &shape.routes), ("course", &shape.overview)] {
+        for r in rs.iter() {
+            eprintln!(
+                "  {name}: {:4.0} m, off {:3.0} m, {} users{}{}",
+                r.length / 100.0,
+                r.offset / 100.0,
+                r.users,
+                if r.major { ", major" } else { "" },
+                if r.open { ", open" } else { "" }
+            );
+        }
+    }
     let mut map = LiveMap::default();
     let mut paths = Some(Some(d.paths.clone()));
     let mut prev = None;
