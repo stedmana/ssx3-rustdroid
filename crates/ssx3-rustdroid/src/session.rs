@@ -10,7 +10,9 @@
 //!   Activity's `onNativeWindowDestroyed`) until the engine thread has
 //!   dropped its surface.
 //! - `Resume` / `Pause`: the engine runs only while resumed with a window.
-//! - Input: gamepad and keyboard events → [`Controls`] → pad 1.
+//! - Input: gamepad and keyboard events → [`Controls`] → the physical pad;
+//!   touchscreen events → the pointers down → the engine thread's on-screen
+//!   pad ([`crate::onscreen`]), which merges both into pad 1.
 //! - `Destroy`: if the Activity is finishing, the game ends with it: the
 //!   engine shuts down and the `:game` process exits (a new start is a cold
 //!   boot, from the saves). Otherwise (the system recreating the Activity),
@@ -19,12 +21,13 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use android_activity::input::{InputEvent, KeyAction, MotionAction};
+use android_activity::input::{InputEvent, KeyAction, MotionAction, Source};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use jni::objects::JObject;
 use jni::{jni_sig, jni_str, Env, JavaVM};
 
 use crate::engine_thread::{Game, Msg};
+use crate::input::touch::Touch;
 use crate::input::{Controls, PadState, Used};
 
 /// How long `TerminateWindow` waits for the engine thread to drop its surface
@@ -68,12 +71,15 @@ pub fn run(app: AndroidApp, game: &'static Game) {
                     // Nothing stays held while another window has the input.
                     controls.clear();
                     send_pad(game, &controls, &mut sent);
+                    game.send(Msg::Touch(Vec::new()));
                 }
                 MainEvent::LowMemory => log::warn!("low memory"),
                 MainEvent::Destroy => destroyed = true,
                 MainEvent::InputAvailable => {
-                    pump_input(&app, &mut controls);
-                    send_pad(game, &controls, &mut sent);
+                    pump_input(&app, game, &mut controls);
+                    if send_pad(game, &controls, &mut sent) {
+                        game.send(Msg::PhysicalInput);
+                    }
                 }
                 _ => {}
             },
@@ -92,17 +98,20 @@ pub fn run(app: AndroidApp, game: &'static Game) {
     }
 }
 
-/// Send pad 1 when it changed.
-fn send_pad(game: &Game, controls: &Controls, sent: &mut PadState) {
+/// Send the physical pad when it changed (and say so).
+fn send_pad(game: &Game, controls: &Controls, sent: &mut PadState) -> bool {
     let pad = controls.pad();
     if pad != *sent {
         *sent = pad;
         game.send(Msg::Pad(pad));
+        return true;
     }
+    false
 }
 
-/// Read the queued input events into `controls`.
-fn pump_input(app: &AndroidApp, controls: &mut Controls) {
+/// Read the queued input events: keys and joysticks into `controls`,
+/// touches to the engine thread.
+fn pump_input(app: &AndroidApp, game: &Game, controls: &mut Controls) {
     // (Also re-arms the input queue on the looper.)
     let mut events = match app.input_events_iter() {
         Ok(it) => it,
@@ -131,7 +140,29 @@ fn pump_input(app: &AndroidApp, controls: &mut Controls) {
             controls.joystick(m.device_id(), |axis| p.axis_value(axis.into()));
             InputStatus::Handled
         }
-        // Touch: the on-screen pad is M3 (`input::touch`).
+        InputEvent::MotionEvent(m) if m.source() == Source::Touchscreen => {
+            // The pointers still down after this event.
+            let lifted = match m.action() {
+                MotionAction::Up | MotionAction::Cancel => {
+                    game.send(Msg::Touch(Vec::new()));
+                    return InputStatus::Handled;
+                }
+                MotionAction::PointerUp => Some(m.pointer_index()),
+                MotionAction::Down | MotionAction::PointerDown | MotionAction::Move => None,
+                _ => return InputStatus::Unhandled,
+            };
+            let touches = m
+                .pointers()
+                .filter(|p| Some(p.pointer_index()) != lifted)
+                .map(|p| Touch {
+                    id: p.pointer_id(),
+                    x: p.x(),
+                    y: p.y(),
+                })
+                .collect();
+            game.send(Msg::Touch(touches));
+            InputStatus::Handled
+        }
         _ => InputStatus::Unhandled,
     }) {}
 }

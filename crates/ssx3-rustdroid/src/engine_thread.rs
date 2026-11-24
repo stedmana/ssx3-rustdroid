@@ -18,6 +18,12 @@
 //! 4. otherwise runs the VSyncs that are due (`Engine::advance`) with pad 1
 //!    and presents. FIFO presentation blocks until the display takes the
 //!    image, which paces the loop.
+//!
+//! It also owns the touch controls ([`OnScreen`]): pad 1 is the physical pad
+//! (from the session pump) merged with the on-screen pad and the companion
+//! screen's pad ([`crate::companion`]), which it draws over the game and on
+//! the companion surface. The pause button pauses the engine while the
+//! image stays up.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -29,10 +35,14 @@ use ndk::native_window::NativeWindow;
 use ssx3_engine::ssx3_ps2::gpu::{self, GpuContext};
 use ssx3_engine::{Audio, Engine, EngineConfig};
 
+use crate::input::touch::Touch;
 use crate::input::{PadState, PressLatch};
+use crate::onscreen::OnScreen;
+use crate::options::Options;
 use crate::paths::AppPaths;
-use crate::present::{Presenter, Skipped};
+use crate::present::{Pacing, Presenter, Skipped};
 use crate::settings::Settings;
+use crate::ui::Quad;
 use crate::window::WindowSlot;
 
 /// Stack of the engine thread.
@@ -49,8 +59,12 @@ pub enum Msg {
     Resumed(bool),
     /// The display's refresh rate (Hz).
     DisplayHz(f32),
-    /// Pad 1's state.
+    /// The physical pad's state (gamepads, keyboards).
     Pad(PadState),
+    /// A gamepad or keyboard changed the pad (the overlay hides).
+    PhysicalInput,
+    /// The main screen's pointers down after a touch event.
+    Touch(Vec<Touch>),
     /// End the game (the Activity is finishing): shut the engine down and
     /// answer.
     Quit(SyncSender<()>),
@@ -63,11 +77,17 @@ pub struct Game {
     pub slot: Arc<WindowSlot<NativeWindow>>,
 }
 
+static GAME: OnceLock<Game> = OnceLock::new();
+
 impl Game {
+    /// The game of this process, if it has been started.
+    pub fn try_get() -> Option<&'static Game> {
+        GAME.get()
+    }
+
     /// The game of this process: started by the first call (paths from this
     /// Activity), the same one afterwards.
     pub fn get_or_start(app: &AndroidApp) -> &'static Game {
-        static GAME: OnceLock<Game> = OnceLock::new();
         GAME.get_or_init(|| {
             let internal = app
                 .internal_data_path()
@@ -126,6 +146,13 @@ mod colour {
         b: 0.05,
         a: 1.0,
     };
+    /// Behind the companion screen's pad (linear).
+    pub const COMPANION: wgpu::Color = wgpu::Color {
+        r: 0.006,
+        g: 0.007,
+        b: 0.010,
+        a: 1.0,
+    };
 }
 
 /// The engine thread's body.
@@ -140,7 +167,9 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
         );
     }
     let iso_override = settings.get("SSX3_ISO").map(PathBuf::from);
-    let mut runner = Runner::new(rx, slot);
+    let opts = Options::from_settings(&settings);
+    log::info!("front end options: {opts:?}");
+    let mut runner = Runner::new(rx, slot, opts);
     let iso = match paths.find_iso(iso_override.as_deref()) {
         Ok(iso) => iso,
         Err(tried) => {
@@ -211,9 +240,19 @@ struct Runner {
     /// The slot generation a presenter could not be made for (not retried
     /// until the window changes).
     failed: Option<u64>,
+    /// The companion screen's presenter, and the same for its slot.
+    companion: Option<Presenter>,
+    companion_failed: Option<u64>,
     resumed: bool,
-    pad: PadState,
+    /// The physical pad.
+    physical: PadState,
+    /// Pad 1 as last given to the latch.
+    merged: PadState,
     latch: PressLatch,
+    onscreen: OnScreen,
+    /// Scratch list of overlay quads.
+    quads: Vec<Quad>,
+    opts: Options,
     display_hz: Option<f32>,
     quit: Option<SyncSender<()>>,
     /// The engine's surface size was set for the current presenter.
@@ -221,16 +260,22 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) -> Self {
+    fn new(rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>, opts: Options) -> Self {
         Self {
             rx,
             slot,
             ctx: None,
             presenter: None,
             failed: None,
+            companion: None,
+            companion_failed: None,
             resumed: false,
-            pad: PadState::default(),
+            physical: PadState::default(),
+            merged: PadState::default(),
             latch: PressLatch::default(),
+            onscreen: OnScreen::new(opts),
+            quads: Vec::new(),
+            opts,
             display_hz: None,
             quit: None,
             sized: false,
@@ -255,7 +300,20 @@ impl Runner {
         while let Ok(m) = self.rx.try_recv() {
             self.handle(m, frame);
         }
+        for t in crate::companion::get().take_touches() {
+            self.onscreen.companion_touches(&t);
+        }
+        self.update_pad(frame);
         true
+    }
+
+    /// Merge the physical pad with the touch pads into pad 1.
+    fn update_pad(&mut self, frame: u64) {
+        let merged = crate::input::merge(self.physical, &self.onscreen.pads());
+        if merged != self.merged {
+            self.latch.update(merged.buttons, frame);
+            self.merged = merged;
+        }
     }
 
     fn handle(&mut self, m: Msg, frame: u64) {
@@ -265,8 +323,13 @@ impl Runner {
             Msg::Resumed(r) => self.resumed = r,
             Msg::DisplayHz(hz) => self.display_hz = Some(hz),
             Msg::Pad(p) => {
-                self.latch.update(p.buttons, frame);
-                self.pad = p;
+                self.physical = p;
+                self.update_pad(frame);
+            }
+            Msg::PhysicalInput => self.onscreen.physical_input(),
+            Msg::Touch(t) => {
+                self.onscreen.main_touches(&t);
+                self.update_pad(frame);
             }
             Msg::Quit(ack) => self.quit = Some(ack),
         }
@@ -287,7 +350,7 @@ impl Runner {
             return false;
         };
         let generation = lease.generation();
-        match Presenter::new(ctx, window, lease) {
+        match Presenter::new(ctx, window, lease, Pacing::Display) {
             Ok(p) => {
                 self.presenter = Some(p);
                 self.failed = None;
@@ -299,6 +362,53 @@ impl Runner {
                 self.failed = Some(generation);
                 false
             }
+        }
+    }
+
+    /// The same for the companion screen's surface; draw it when it changed.
+    fn service_companion(&mut self) {
+        let slot = &crate::companion::get().slot;
+        if self.companion.as_ref().is_some_and(Presenter::stale) {
+            log::info!("companion surface gone");
+            self.companion = None;
+            self.onscreen.companion_size(None);
+        }
+        if let Some(ctx) = self.ctx {
+            if self.companion.is_none() && self.companion_failed != Some(slot.generation()) {
+                if let Some((window, lease)) = slot.lease() {
+                    let generation = lease.generation();
+                    match Presenter::new(ctx, window, lease, Pacing::NoWait) {
+                        Ok(p) => {
+                            self.onscreen.companion_size(Some(p.size()));
+                            self.companion = Some(p);
+                            self.companion_failed = None;
+                        }
+                        Err(e) => {
+                            log::error!("cannot present to the companion screen: {e}");
+                            self.companion_failed = Some(generation);
+                        }
+                    }
+                }
+            }
+        }
+        let Some(p) = self.companion.as_mut() else { return };
+        if let Some(size) = p.follow_window() {
+            self.onscreen.companion_size(Some(size));
+        }
+        if !self.onscreen.take_companion_dirty() {
+            return;
+        }
+        self.quads.clear();
+        self.onscreen.companion_quads(&mut self.quads);
+        match p.present(None, colour::COMPANION, &self.quads) {
+            Ok(()) => {}
+            Err(Skipped::Lost) => {
+                log::warn!("companion surface lost: making a new one");
+                self.companion = None;
+                self.onscreen.companion_size(None);
+            }
+            // Try again next time round.
+            Err(_) => self.onscreen.companion_redraw(),
         }
     }
 
@@ -316,11 +426,12 @@ impl Runner {
             if let Some(p) = self.presenter.as_mut() {
                 let resized = p.follow_window().is_some();
                 if new || resized || self.resumed {
-                    if let Err(Skipped::Lost) = p.present(None, clear) {
+                    if let Err(Skipped::Lost) = p.present(None, clear, &[]) {
                         self.presenter = None;
                     }
                 }
             }
+            self.service_companion();
             if self.showing() {
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -330,7 +441,7 @@ impl Runner {
     /// Run the game.
     fn play(&mut self, mut engine: Engine) {
         let start = Instant::now();
-        let mut stats = Stats::new();
+        let mut stats = Stats::new(self.opts.perf_log);
         let mut halted = false;
         loop {
             if !self.take_messages(engine.frames()) {
@@ -357,13 +468,17 @@ impl Runner {
                 if resized.is_some() || !self.sized {
                     let (w, h) = p.size();
                     engine.set_surface_size(w, h);
+                    self.onscreen.main_size(w, h);
                     self.sized = true;
                     log::info!("rendering for a {w}x{h} surface (aspect box {:?})", engine.aspect_box());
                 }
             }
-            // Paused while hidden: no game time passes, the sound is silent.
-            if self.showing() == engine.paused() {
-                if self.showing() {
+            self.service_companion();
+            // Paused while hidden or by the pause button: no game time
+            // passes, the sound is silent.
+            let run = self.showing() && !self.onscreen.paused();
+            if run == engine.paused() {
+                if run {
                     log::info!("resume");
                     engine.resume();
                     engine.audio_resume();
@@ -371,21 +486,40 @@ impl Runner {
                     log::info!("pause");
                     engine.pause();
                     engine.audio_suspend();
+                    // What is held is latched again from scratch on resume.
                     self.latch = PressLatch::default();
+                    self.merged = PadState::default();
                 }
             }
             if !self.showing() {
                 continue;
             }
+            if self.onscreen.paused() {
+                // The last image, dimmed, under the controls; redrawn when
+                // they change.
+                if self.onscreen.take_main_dirty() {
+                    self.quads.clear();
+                    self.onscreen.main_quads(&mut self.quads);
+                    let image = engine.renderer().and_then(|r| r.present_view());
+                    let p = self.presenter.as_mut().unwrap();
+                    if let Err(Skipped::Lost) = p.present(image.as_ref(), colour::BLACK, &self.quads) {
+                        self.presenter = None;
+                    }
+                } else {
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                stats.restart();
+                continue;
+            }
             if halted {
                 let p = self.presenter.as_mut().unwrap();
-                let _ = p.present(None, colour::STOPPED);
+                let _ = p.present(None, colour::STOPPED, &[]);
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
             let frame = engine.frames();
             engine.set_pad(0, self.latch.buttons(frame));
-            engine.set_sticks(0, self.pad.sticks);
+            engine.set_sticks(0, self.merged.sticks);
             let t = Instant::now();
             let adv = engine.advance(start.elapsed().as_secs_f64());
             stats.game += t.elapsed();
@@ -396,10 +530,12 @@ impl Runner {
             }
             if adv.present {
                 let image = engine.renderer().and_then(|r| r.present_view());
+                self.quads.clear();
+                self.onscreen.main_quads(&mut self.quads);
                 let p = self.presenter.as_mut().unwrap();
                 let t = Instant::now();
-                match p.present(image.as_ref(), colour::BLACK) {
-                    Ok(()) => stats.presents += 1,
+                match p.present(image.as_ref(), colour::BLACK, &self.quads) {
+                    Ok(()) => stats.presented(),
                     Err(Skipped::Lost) => {
                         log::warn!("surface lost: making a new one");
                         self.presenter = None;
@@ -416,42 +552,78 @@ impl Runner {
     }
 }
 
-/// Periodic log lines (every ~10 s of game time).
+/// Frame pacing, logged every `PERF_LOG` seconds ([`Options::perf_log`]):
+/// presents per second, the time between presents (mean, worst, how many
+/// took longer than 25 ms), the game's and the present's share, and the
+/// engine's own `timing_report`.
 struct Stats {
+    every: Option<Duration>,
     since: Instant,
     vsyncs: u64,
     presents: u64,
     game: Duration,
     present: Duration,
+    last_present: Option<Instant>,
+    frame_max: Duration,
+    slow: u32,
 }
 
 impl Stats {
-    const EVERY: u64 = 600;
+    /// Presents further apart than this count as slow.
+    const SLOW: Duration = Duration::from_millis(25);
 
-    fn new() -> Self {
+    fn new(every: Option<Duration>) -> Self {
         Self {
+            every,
             since: Instant::now(),
             vsyncs: 0,
             presents: 0,
             game: Duration::ZERO,
             present: Duration::ZERO,
+            last_present: None,
+            frame_max: Duration::ZERO,
+            slow: 0,
         }
     }
 
+    /// Start over (after a pause: the gap is not a slow frame).
+    fn restart(&mut self) {
+        *self = Self::new(self.every);
+    }
+
+    fn presented(&mut self) {
+        let now = Instant::now();
+        if let Some(last) = self.last_present {
+            let dt = now - last;
+            self.frame_max = self.frame_max.max(dt);
+            if dt > Self::SLOW {
+                self.slow += 1;
+            }
+        }
+        self.last_present = Some(now);
+        self.presents += 1;
+    }
+
     fn report(&mut self, engine: &Engine) {
-        if self.vsyncs < Self::EVERY {
+        let Some(every) = self.every else { return };
+        let elapsed = self.since.elapsed();
+        if elapsed < every || self.vsyncs == 0 {
             return;
         }
-        let s = self.since.elapsed().as_secs_f64().max(1e-6);
+        let s = elapsed.as_secs_f64();
         log::info!(
-            "{:.1} VSyncs/s, {:.1} presents/s; per VSync {:.2} ms game, {:.2} ms present; {}",
-            self.vsyncs as f64 / s,
+            "pacing: {:.1} fps, {:.2} ms/frame (worst {:.1} ms, {} over {} ms); {:.1} VSyncs/s; per VSync {:.2} ms game, {:.2} ms present; {}",
             self.presents as f64 / s,
+            s * 1e3 / self.presents.max(1) as f64,
+            self.frame_max.as_secs_f64() * 1e3,
+            self.slow,
+            Self::SLOW.as_millis(),
+            self.vsyncs as f64 / s,
             self.game.as_secs_f64() * 1e3 / self.vsyncs as f64,
-            self.present.as_secs_f64() * 1e3 / self.vsyncs.max(1) as f64,
+            self.present.as_secs_f64() * 1e3 / self.vsyncs as f64,
             engine.status()
         );
         log::info!("timing: {}", engine.timing_report());
-        *self = Self::new();
+        self.restart();
     }
 }

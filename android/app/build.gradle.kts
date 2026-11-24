@@ -20,7 +20,9 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            // `-Pabis=arm64-v8a` packs one ABI (half the APK, for a slow adb link).
+            val abis = (findProperty("abis") as String?)?.split(',')?.map { it.trim() }
+            abiFilters += abis ?: listOf("arm64-v8a", "x86_64")
         }
     }
 

@@ -18,10 +18,12 @@ import android.window.OnBackInvokedDispatcher
  * the Vulkan surface, gamepad and keyboard input, the lifecycle. This class only
  * sets up the window (fullscreen and immersive, kept on, drawn under the display
  * cutout) and makes Back send the game to the background instead of ending it:
- * it stays there, paused, until the task is removed from Recents.
+ * it stays there, paused, until the task is removed from Recents. On a device
+ * with a second screen it also puts the touch pad there ([CompanionScreen]).
  */
 class SsxActivity : NativeActivity() {
     private var backCallback: OnBackInvokedCallback? = null
+    private lateinit var companion: CompanionScreen
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +44,17 @@ class SsxActivity : NativeActivity() {
             backCallback = cb
         }
         hideSystemBars()
+        companion = CompanionScreen(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        companion.onResume()
+    }
+
+    override fun onPause() {
+        companion.onPause()
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

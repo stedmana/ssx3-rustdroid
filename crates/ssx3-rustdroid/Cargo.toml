@@ -13,6 +13,9 @@ name = "ssx3_rustdroid"
 crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
+[dependencies]
+log = "0.4"
+
 # Everything that touches Android or the game is Android-only, so the
 # platform-independent parts (input mapping, settings file, window handoff,
 # fitting) build and test on the host in seconds: `cargo test -p ssx3-rustdroid`.
@@ -25,7 +28,6 @@ ssx3-engine = { path = "../../ssx3/crates/ssx3-engine", default-features = false
 android-activity = { version = "0.6.1", features = ["native-activity"] }
 android_logger = "0.15"
 jni = "0.22.4"
-log = "0.4"
 # `NativeWindow` (reference-counted ANativeWindow) as a raw-window-handle 0.6 window.
 ndk = { version = "0.9", default-features = false, features = ["rwh_06"] }
 # Same version as ssx3-decomp: the presenter draws on the engine's device.
