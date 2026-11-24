@@ -1,0 +1,17 @@
+[package]
+name = "ssx3-headless-android"
+description = "SSX 3 without a window, for Android over adb (and the host): the desktop ssx3-headless runner's scripted-race semantics on ssx3-engine alone, for the M1 RAM-identity check."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "ssx3-headless-android"
+path = "src/main.rs"
+
+[dependencies]
+# The game as a library. Only the engine: the desktop `ssx3` crate pulls in
+# winit and gilrs. `ee-threads` is the generated EE code (guest threads as
+# corosensei coroutines), the same feature set as the desktop headless build.
+ssx3-engine = { path = "../../ssx3/crates/ssx3-engine", default-features = false, features = ["ee-threads"] }

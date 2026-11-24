@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+# ssx3-decomp (the game as a library, a git submodule): its crates are path
+# dependencies and resolve their workspace settings from its own manifest.
+exclude = ["ssx3"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+# Cargo takes profiles from the root workspace only, so these are copied from
+# ssx3-decomp's Cargo.toml.
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+# Fast-to-build optimized profile for the (very large) generated game code.
+# Upstream keeps incremental on; here it is off (see .cargo/config.toml).
+[profile.game]
+inherits = "release"
+lto = false
+codegen-units = 64
+incremental = false

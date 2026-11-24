@@ -1,0 +1,10 @@
+# The generated EE crates are huge; incremental artifacts grow to many GB
+# (upstream filled a disk with them). Builds are dominated by full-crate
+# recompiles anyway, so keep incremental off everywhere.
+[build]
+incremental = false
+
+# Android: a GNU build ID in every binary and library, so that tombstones,
+# simpleperf and the Play/Studio symbolizers can match them to their symbols.
+[target.'cfg(target_os = "android")']
+rustflags = ["-C", "link-arg=-Wl,--build-id=sha1"]
