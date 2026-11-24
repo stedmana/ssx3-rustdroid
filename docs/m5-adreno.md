@@ -182,6 +182,37 @@ with each other.
 | `SSX3_SHADOWS=1` (shadow pipelines, lit `LIT` variants) | no | 20.6 s (43.8 fps) |
 | `SSX3_SHADOWS=1 SSX3_SHADOW_SHOW=factor` (`LIT` = 63) | no | 23.0 s (39.1 fps) |
 
+Note that the headless runner draws at the PS2 frame size (512×448). The app
+draws at the panel's 1920×1080 (below).
+
+## The app on the Thor
+
+`scripts/build-native.sh arm64-v8a` (patches applied), then `./gradlew
+assembleDebug` and `adb install -r`. The launcher found the development
+disc copy at `/data/local/tmp/ssx3/ssx3.iso` by itself, so no copy into
+external storage was needed. Screenshots are in `F:\dev\work\m5\`:
+
+| | Top screen (1920×1080) | Bottom screen (1240×1080, HWC display 3, id 4630946482288158084) |
+|---|---|---|
+| Title ("Press START") | `app-title.png` | `app-title-bottom.png`: the companion pad |
+| Metro City race (`SSX3_EVENT=BRA2`, `SSX3_RIDER=moby` in `files/settings.cfg` for the test, removed afterwards) | `app-race.png`: the race renders correctly (HUD, rider, city, lights) | `app-race-bottom.png`: the companion pad |
+
+There was no device loss and no AdrenoVK failure. Pacing from logcat
+(`engine_thread: pacing`, every 10 s; display 60 Hz, game 60 Hz, locked):
+
+- Boot, intro and title: **60.0–60.1 fps** (16.6 ms per frame, 1.6 ms of
+  game per VSync).
+- Race at 1080p, no input (the rider stands near the start), 2 minutes:
+  **27–60 fps**, varying with the view: 41, 36, 58, 60, 45, 40, 58, 46, 36,
+  27, 29. The time goes to the game thread ("per VSync 16–36 ms game"), not
+  to the present. Most of it is probably the light queries' synchronous
+  depth readback, at 1080p now; the headless bench above shows the same wait
+  at 512×448. The phone was at about 65 °C, GPU clock 680 MHz.
+
+So the app works end to end on the Thor. Holding 60 fps in a race is the
+next M5 performance task: an asynchronous depth readback, and checking
+`SSX3_RENDER_SCALE` and the render size.
+
 ## Reproduce
 
 ```sh
