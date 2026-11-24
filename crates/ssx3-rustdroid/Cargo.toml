@@ -35,3 +35,5 @@ jni = "0.22.4"
 ndk = { version = "0.9", default-features = false, features = ["rwh_06", "audio", "api-level-29"] }
 # Same version as ssx3-decomp: the presenter draws on the engine's device.
 wgpu = "30.0.1"
+# Thread placement and CPU sampling (`sched.rs`, `perf.rs`), dlopen for ADPF.
+libc = "0.2"

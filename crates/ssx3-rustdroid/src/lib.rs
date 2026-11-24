@@ -36,6 +36,7 @@
 //! platform-independent modules), so its unit tests run anywhere.
 
 pub mod input;
+pub mod numbers;
 pub mod onscreen;
 pub mod options;
 pub mod settings;
@@ -102,7 +103,11 @@ mod logging;
 #[cfg(target_os = "android")]
 pub mod overlay;
 #[cfg(target_os = "android")]
+pub mod perf;
+#[cfg(target_os = "android")]
 pub mod present;
+#[cfg(target_os = "android")]
+pub mod sched;
 #[cfg(target_os = "android")]
 pub mod session;
 

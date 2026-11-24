@@ -170,6 +170,10 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
     let opts = Options::from_settings(&settings);
     log::info!("front end options: {opts:?}");
     let mut runner = Runner::new(rx, slot, opts);
+    if let Some(v) = settings.get("RUSTDROID_INPUT") {
+        runner.script = crate::input::script::load(&v);
+        log::info!("scripted input: {} presses (RUSTDROID_INPUT)", runner.script.len());
+    }
     // A picked disc image read in place (SsxActivity handed its descriptor
     // over before the native code started), else an image file.
     let picked = crate::bridge::take_disc();
@@ -295,6 +299,8 @@ struct Runner {
     focus: bool,
     /// The last display rate change seen from Kotlin (`bridge`).
     hz_seen: u64,
+    /// Scripted presses added to pad 1 (`RUSTDROID_INPUT`, measurements).
+    script: Vec<crate::input::script::Press>,
 }
 
 impl Runner {
@@ -321,6 +327,7 @@ impl Runner {
             audio_on: false,
             focus: true,
             hz_seen: 0,
+            script: Vec::new(),
         }
     }
 
@@ -484,6 +491,23 @@ impl Runner {
     fn play(&mut self, mut engine: Engine) {
         let start = Instant::now();
         let mut stats = Stats::new(self.opts.perf_log);
+        // Thread placement, statistics and the ADPF session (`sched.rs`,
+        // `perf.rs`).
+        crate::sched::engine_thread(self.opts.affinity, self.opts.nice);
+        let (mut recorder, reporter) = match self.opts.stats {
+            true => {
+                let (r, p) = crate::perf::pair(engine.renderer().cloned());
+                (Some(r), Some(p))
+            }
+            false => (None, None),
+        };
+        crate::sched::Monitor::start(self.opts.affinity, reporter);
+        let mut hint: Option<crate::sched::Hint> = None;
+        // The ADPF session is made once the renderer's threads are all there
+        // (the frame build thread starts with the first frame).
+        let mut hint_in: Option<u32> = self.opts.adpf.then_some(120);
+        // Game time since the last present (ADPF's work duration).
+        let mut work = Duration::ZERO;
         let mut halted = false;
         loop {
             if !self.take_messages(engine.frames()) {
@@ -573,6 +597,10 @@ impl Runner {
                     std::thread::sleep(Duration::from_millis(15));
                 }
                 stats.restart();
+                if let Some(r) = recorder.as_mut() {
+                    r.restart();
+                }
+                work = Duration::ZERO;
                 continue;
             }
             if halted {
@@ -582,11 +610,19 @@ impl Runner {
                 continue;
             }
             let frame = engine.frames();
-            engine.set_pad(0, self.latch.buttons(frame));
+            engine.set_pad(
+                0,
+                self.latch.buttons(frame) | crate::input::script::held(&self.script, 0, frame),
+            );
             engine.set_sticks(0, self.merged.sticks);
             let t = Instant::now();
             let adv = engine.advance(start.elapsed().as_secs_f64());
-            stats.game += t.elapsed();
+            let game = t.elapsed();
+            stats.game += game;
+            work += game;
+            if let Some(r) = recorder.as_mut() {
+                r.advanced(game, adv.vsyncs as u32);
+            }
             if !adv.alive {
                 log::error!("the game halted: {:?}", engine.halted());
                 halted = true;
@@ -599,7 +635,24 @@ impl Runner {
                 let p = self.presenter.as_mut().unwrap();
                 let t = Instant::now();
                 match p.present(image.as_ref(), colour::BLACK, &self.quads) {
-                    Ok(()) => stats.presented(),
+                    Ok(()) => {
+                        stats.presented();
+                        if let Some(r) = recorder.as_mut() {
+                            r.presented();
+                        }
+                        if let Some(h) = hint.as_mut() {
+                            h.report(work);
+                        } else if let Some(n) = hint_in.as_mut() {
+                            *n -= 1;
+                            if *n == 0 {
+                                hint_in = None;
+                                hint = crate::sched::Hint::new(Duration::from_secs_f64(
+                                    engine.period(),
+                                ));
+                            }
+                        }
+                        work = Duration::ZERO;
+                    }
                     Err(Skipped::Lost) => {
                         log::warn!("surface lost: making a new one");
                         self.presenter = None;

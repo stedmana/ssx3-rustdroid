@@ -27,6 +27,7 @@
 //! ([`PressLatch`]).
 
 pub mod mapping;
+pub mod script;
 pub mod touch;
 
 /// libpad button bits (pressed = 1), as `Engine::set_pad` takes them.

@@ -107,8 +107,24 @@ pub mod frontend {
     /// Reserved (M3): a second display (AYN Thor) for the touch pad and
     /// map: `auto` (default) or `off`.
     pub const DUAL_SCREEN: &str = "RUSTDROID_DUAL_SCREEN";
+    /// Detailed frame statistics in logcat every 5 s (`perf.rs`). Default off.
+    pub const STATS: &str = "RUSTDROID_STATS";
+    /// Thread placement: `off` (default), `auto`, or `G/R` CPU lists.
+    pub const AFFINITY: &str = "RUSTDROID_AFFINITY";
+    /// An ADPF performance hint session (Android 13+). Default off.
+    pub const ADPF: &str = "RUSTDROID_ADPF";
+    /// The engine thread's nice value. Default unchanged.
+    pub const NICE: &str = "RUSTDROID_NICE";
+    /// Scripted pad presses for measurements (the headless runner's
+    /// `SSX3_INPUT` list, or `@file`). Default none.
+    pub const INPUT: &str = "RUSTDROID_INPUT";
     /// Every front-end key.
     pub const ALL: &[&str] = &[
+        STATS,
+        AFFINITY,
+        ADPF,
+        NICE,
+        INPUT,
         MATCH_REFRESH,
         SHOW_FPS,
         TOUCH,

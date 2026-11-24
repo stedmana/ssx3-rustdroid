@@ -10,6 +10,10 @@
 //! | `TOUCH_SCALE` | `1.0` (0.5–2) | How large the on-screen pad is (the companion screen's pad only shrinks). |
 //! | `DUAL_SCREEN` | `1`, `0` | The pad on a second (presentation) display, e.g. the AYN Thor's bottom screen. Read by `SsxActivity`. |
 //! | `PERF_LOG` | `10` (seconds, `0` off) | How often frame pacing (fps, ms per frame, the engine's timing report) goes to logcat. |
+//! | `RUSTDROID_STATS` | `0`, `1` | Detailed frame statistics every 5 s (`stats:` lines: frame-time percentiles, engine timings per window, threads, clocks, GPU load, temperatures; `perf.rs`). |
+//! | `RUSTDROID_AFFINITY` | `off`, `auto`, `G/R` | Thread placement (`sched.rs`): the engine thread on the fastest cores, the renderer's on the next cluster. `G/R`: explicit CPU lists, e.g. `7/3-6`. |
+//! | `RUSTDROID_ADPF` | `0`, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads. |
+//! | `RUSTDROID_NICE` | unset, `-20`..`19` | The engine thread's nice value. |
 
 use std::time::Duration;
 
@@ -24,6 +28,55 @@ pub enum TouchMode {
     Off,
 }
 
+/// Where the engine's threads run (`sched.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Affinity {
+    /// The fastest cluster for the engine thread, the next one for the
+    /// renderer's threads (from the CPUs' capacities).
+    Auto,
+    /// Wherever the system puts them.
+    #[default]
+    Off,
+    /// CPU masks for the engine thread and the renderer's threads.
+    Masks(u64, u64),
+}
+
+impl Affinity {
+    /// `auto`, `off`/`0`, or `G/R` with CPU lists (`7/3-6`, `6,7/0-5`).
+    pub fn parse(v: &str) -> Option<Affinity> {
+        let v = v.trim().to_ascii_lowercase();
+        match v.as_str() {
+            "auto" | "1" | "on" => return Some(Affinity::Auto),
+            "off" | "0" => return Some(Affinity::Off),
+            _ => {}
+        }
+        let (g, r) = v.split_once('/')?;
+        Some(Affinity::Masks(cpu_list(g)?, cpu_list(r)?))
+    }
+}
+
+/// `3-6,7` as a mask (none if empty or malformed).
+fn cpu_list(s: &str) -> Option<u64> {
+    let mut m = 0u64;
+    for part in s.split(',') {
+        let part = part.trim();
+        let (a, b) = match part.split_once('-') {
+            Some((a, b)) => (a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?),
+            None => {
+                let a = part.parse::<u32>().ok()?;
+                (a, a)
+            }
+        };
+        if a > b || b > 63 {
+            return None;
+        }
+        for c in a..=b {
+            m |= 1 << c;
+        }
+    }
+    (m != 0).then_some(m)
+}
+
 /// The front end's options.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
@@ -32,6 +85,12 @@ pub struct Options {
     pub scale: f32,
     /// `None`: no periodic pacing log.
     pub perf_log: Option<Duration>,
+    /// Detailed statistics (`perf.rs`).
+    pub stats: bool,
+    pub affinity: Affinity,
+    pub adpf: bool,
+    /// The engine thread's nice value.
+    pub nice: Option<i32>,
 }
 
 impl Default for Options {
@@ -41,6 +100,10 @@ impl Default for Options {
             opacity: 0.5,
             scale: 1.0,
             perf_log: Some(Duration::from_secs(10)),
+            stats: false,
+            affinity: Affinity::Off,
+            adpf: false,
+            nice: None,
         }
     }
 }
@@ -75,11 +138,38 @@ impl Options {
             },
         };
         let secs = num("PERF_LOG", 0.0, 3600.0, 10.0);
+        let switch = |key: &str, default: bool| match s.get(key).as_deref().map(str::trim) {
+            None => default,
+            Some("1") | Some("on") | Some("true") => true,
+            Some("0") | Some("off") | Some("false") => false,
+            Some(v) => {
+                log::warn!("{key}={v}: 1 or 0");
+                default
+            }
+        };
+        let affinity = match s.get("RUSTDROID_AFFINITY") {
+            None => d.affinity,
+            Some(v) => Affinity::parse(&v).unwrap_or_else(|| {
+                log::warn!("RUSTDROID_AFFINITY={v}: auto, off or G/R CPU lists (7/3-6)");
+                d.affinity
+            }),
+        };
+        let nice = s.get("RUSTDROID_NICE").and_then(|v| match v.trim().parse::<i32>() {
+            Ok(n) => Some(n.clamp(-20, 19)),
+            Err(_) => {
+                log::warn!("RUSTDROID_NICE={v}: a number");
+                None
+            }
+        });
         Self {
             touch,
             opacity: num("TOUCH_OPACITY", 0.1, 1.0, d.opacity),
             scale: num("TOUCH_SCALE", 0.5, 2.0, d.scale),
             perf_log: (secs > 0.0).then(|| Duration::from_secs_f32(secs.max(0.5))),
+            stats: switch("RUSTDROID_STATS", d.stats),
+            affinity,
+            adpf: switch("RUSTDROID_ADPF", d.adpf),
+            nice,
         }
     }
 }
@@ -104,5 +194,23 @@ mod tests {
         let o = Options::from_settings(&Settings::from_text("PERF_LOG=0\nTOUCH_CONTROLS=on"));
         assert_eq!(o.perf_log, None);
         assert_eq!(o.touch, TouchMode::On);
+    }
+
+    #[test]
+    fn perf_options() {
+        let o = Options::from_settings(&Settings::from_text(
+            "RUSTDROID_STATS=1
+RUSTDROID_AFFINITY=7/3-6
+RUSTDROID_ADPF=0
+RUSTDROID_NICE=-30",
+        ));
+        assert!(o.stats);
+        assert_eq!(o.affinity, Affinity::Masks(0x80, 0x78));
+        assert!(!o.adpf);
+        assert_eq!(o.nice, Some(-20));
+        assert_eq!(Affinity::parse("off"), Some(Affinity::Off));
+        assert_eq!(Affinity::parse("6,7/0-5"), Some(Affinity::Masks(0xc0, 0x3f)));
+        assert_eq!(Affinity::parse("7/"), None);
+        assert_eq!(Affinity::parse("9-3/1"), None);
     }
 }
