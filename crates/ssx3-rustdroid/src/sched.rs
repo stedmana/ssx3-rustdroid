@@ -1,21 +1,22 @@
 //! Where the game's threads run, and the ADPF performance hint session.
 //!
-//! - **Placement** (`RUSTDROID_AFFINITY`, [`Affinity`]): the engine thread
-//!   (the game: the generated EE code, the frame sink) on the fastest cores,
-//!   the renderer's threads on the next cluster down, never the little
-//!   cores. The engine thread sets its own mask; the engine starts the
-//!   others itself (`ssx3-gfx`, `ssx3-gfx-depth`, `ssx3-frame-build`), so the
-//!   [`Monitor`] thread finds them by name in `/proc/self/task` and sets
-//!   theirs. Threads inherit their creator's mask, and Rust's
-//!   `available_parallelism` follows the calling thread's mask, so the
-//!   renderer's per-frame VU1 workers (scoped threads of `ssx3-gfx`) land on
-//!   the same cores, as many as there are.
+//! - **Placement** (`RUSTDROID_AFFINITY`, [`Affinity`]): CPU masks for the
+//!   engine thread (the game: the generated EE code, the frame sink) and the
+//!   renderer's threads. The engine starts those itself (`ssx3-gfx`,
+//!   `ssx3-gfx-depth`, `ssx3-frame-build`), so the [`Monitor`] thread finds
+//!   them by name in `/proc/self/task`, and it sets the masks again whenever
+//!   the system resets them (a cpuset move). Threads inherit their creator's
+//!   mask, and Rust's `available_parallelism` follows the calling thread's
+//!   mask, so the renderer's per-frame VU1 workers (scoped threads of
+//!   `ssx3-gfx`) land on the same CPUs, as many as there are.
 //! - **ADPF** (`RUSTDROID_ADPF`, [`Hint`]): an `APerformanceHint` session
 //!   (NDK, API 33; loaded at run time since minSdk is 29) for the engine and
 //!   render threads with the game's frame time as the target, told each
-//!   image's game time, so the system raises the clocks before frames go
+//!   image's game time, so the system can raise the clocks before frames go
 //!   late instead of after.
 //! - **Nice** (`RUSTDROID_NICE`): the engine thread's nice value.
+//!
+//! Measurements: `docs/m5-performance.md`.
 
 use std::ffi::{c_int, c_void, CStr};
 use std::time::Duration;
@@ -46,21 +47,23 @@ pub fn clusters() -> Vec<(u32, u64)> {
 
 /// The masks (engine thread, renderer threads) for `a`; none when off or
 /// when the CPUs' capacities are unknown or all the same.
+///
+/// `auto` keeps the game's threads off the slowest cluster and leaves the
+/// rest to the scheduler. It does not pin the engine thread to the prime
+/// core: on the Thor the kernel's core control pauses cpu7 while nothing
+/// needs it (and `sched_setaffinity` to it alone then fails), and at 60 fps
+/// the engine thread is far below WALT's up-migration threshold.
 pub fn masks(a: Affinity) -> Option<(u64, u64)> {
     match a {
         Affinity::Off => None,
         Affinity::Masks(g, w) => Some((g, w)),
         Affinity::Auto => {
             let c = clusters();
-            match c.len() {
-                0 | 1 => None,
-                // big.LITTLE: everything on the big cores.
-                2 => Some((c[0].1, c[0].1)),
-                // prime / mid / little (Snapdragon 8 Gen 2: 1 + 4 + 3): the
-                // game alone on the prime core(s), the renderer on the mid
-                // cluster.
-                _ => Some((c[0].1, c[1].1)),
+            if c.len() < 2 {
+                return None;
             }
+            let fast = c[..c.len() - 1].iter().fold(0, |m, c| m | c.1);
+            Some((fast, fast))
         }
     }
 }
@@ -86,16 +89,21 @@ pub fn set_affinity(tid: i32, mask: u64) -> bool {
     }
 }
 
-/// The engine thread: its own mask and nice value.
-pub fn engine_thread(a: Affinity, nice: Option<i32>) {
-    if let Some((game, _)) = masks(a) {
-        let ok = set_affinity(0, game);
-        log::info!(
-            "affinity: engine thread on CPUs {} ({})",
-            mask_str(game),
-            if ok { "set" } else { "failed" }
-        );
+/// Thread `tid`'s CPU mask (CPUs 0..63).
+pub fn affinity(tid: i32) -> Option<u64> {
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        if libc::sched_getaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &mut set) != 0 {
+            return None;
+        }
+        Some((0..64).filter(|&c| libc::CPU_ISSET(c, &set)).fold(0u64, |m, c| m | 1 << c))
     }
+}
+
+/// The engine thread: its nice value. (Its CPUs are the [`Monitor`]'s: the
+/// system resets every thread's mask when it moves the process between
+/// cpusets, e.g. into `top-app` once the Activity shows.)
+pub fn engine_thread(nice: Option<i32>) {
     if let Some(n) = nice {
         let r = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, n) };
         let now = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
@@ -128,45 +136,64 @@ fn is_render_thread(comm: &str) -> bool {
         .any(|n| *n == comm || (comm.len() == 15 && n.starts_with(comm)))
 }
 
-/// The monitor: a thread on the little cores that places the renderer's
-/// threads as they appear and logs the statistics.
+/// The monitor: a thread on the little cores that keeps the engine thread
+/// and the renderer's threads on their CPUs and logs the statistics.
+///
+/// Every second it checks each thread's mask and sets it again where it
+/// differs: Android resets the masks when it moves the process from one
+/// cpuset to another (the `top-app` move after start, background and back).
 pub struct Monitor;
 
 impl Monitor {
-    pub fn start(a: Affinity, mut stats: Option<crate::perf::Reporter>) {
-        let render = masks(a).map(|m| m.1);
-        if render.is_none() && stats.is_none() {
+    /// `engine`: the engine thread's tid.
+    pub fn start(a: Affinity, engine: i32, mut stats: Option<crate::perf::Reporter>) {
+        let masks = masks(a);
+        if masks.is_none() && stats.is_none() {
             return;
         }
         let little = clusters().last().map(|c| c.1);
+        if let Some((g, r)) = masks {
+            log::info!(
+                "affinity: engine thread on CPUs {}, the renderer's threads on CPUs {}",
+                mask_str(g),
+                mask_str(r)
+            );
+        }
         std::thread::Builder::new()
             .name("rustdroid-mon".into())
             .spawn(move || {
-                if let (Some(l), Some(_)) = (little, render) {
-                    set_affinity(0, l);
-                }
-                let mut placed: std::collections::HashSet<i32> = Default::default();
+                let me = unsafe { libc::gettid() };
+                let mut sets = 0u64;
                 let mut last_report = std::time::Instant::now();
                 loop {
-                    std::thread::sleep(Duration::from_secs(1));
-                    if let Some(mask) = render {
+                    if let Some((game, render)) = masks {
+                        let mut want = vec![(engine, game)];
+                        if let Some(l) = little {
+                            want.push((me, l));
+                        }
                         for (tid, comm) in threads() {
-                            if is_render_thread(&comm) && placed.insert(tid) {
-                                let ok = set_affinity(tid, mask);
-                                log::info!(
-                                    "affinity: {comm} ({tid}) on CPUs {}{}",
-                                    mask_str(mask),
-                                    if ok { "" } else { ": failed" }
-                                );
+                            if is_render_thread(&comm) {
+                                want.push((tid, render));
+                            }
+                        }
+                        for (tid, mask) in want {
+                            // (Paused CPUs are left out of a thread's mask,
+                            // so only CPUs outside the wanted ones count.)
+                            if affinity(tid).is_some_and(|m| m & !mask != 0) {
+                                if !set_affinity(tid, mask) && sets == 0 {
+                                    log::warn!("affinity: cannot set thread {tid}'s CPUs");
+                                }
+                                sets += 1;
                             }
                         }
                     }
                     if let Some(s) = stats.as_mut() {
                         if last_report.elapsed() >= crate::perf::EVERY {
                             last_report = std::time::Instant::now();
-                            s.report();
+                            s.report(sets);
                         }
                     }
+                    std::thread::sleep(Duration::from_secs(1));
                 }
             })
             .expect("spawn the monitor thread");

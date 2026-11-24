@@ -115,3 +115,43 @@ are unchanged. With it, the default app (`m1-bezcpu`):
 | `m1-bezcpu` | 60.1 | 59.9 | 0.2% | 16.6 | 18.5 | 20.1 | 7.3 | 17.7 | 0.3 ms | 56% | 122% | 76 / 65 |
 
 The race renders as before (terrain, rider, HUD; `runs/m1-bezcpu/shot.png`).
+
+## 3. Scheduling: thread placement, ADPF, nice
+
+With the race at 60 fps, the stats show where the threads run and how much
+headroom is left: the engine thread uses about half of a mid core
+(`ssx3-engine` 52–55%), the render thread 40–50%, the frame build 15%, the
+depth thread 6%, the VU workers 20–30%; the game's time per image is 7 ms
+(p50) of the 16.7 ms.
+
+**The prime core is parked.** The engine thread ran on cpu3–6 in every
+window (a handful of samples on cpu7). The Thor's kernel (WALT) has core
+control on: while the load is this low, `core_ctl` keeps cpu7 paused
+(`/sys/devices/system/cpu/cpu7/core_ctl/active_cpus` 0, `min_cpus` 0) and one
+of the mid cores too, and a task only moves up past 95% of a mid core
+(`/proc/sys/walt/sched_upmigrate`). A paused CPU is left out of every
+thread's mask, so `sched_setaffinity` to cpu7 alone fails with `EINVAL`, and
+Android resets the masks when it moves the process between cpusets (it does
+so after the start, into `top-app`). The clocks themselves stay at their
+maximum (2.80 / 3.19 GHz) whenever the game runs.
+
+`sched.rs` therefore re-checks the masks every second from the monitor
+thread and sets them again when a thread has CPUs outside its set; `auto`
+keeps the engine's threads off the little cores and leaves the rest to the
+scheduler. Results (each a fresh start, CPU below 55 °C):
+
+| Run | fps | min fps | >20 ms | p50 | p95 | p99 (worst) | game p50 | game p99 | depth wait | render build | GPU busy | CPU | CPU / GPU °C |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `m1-bezcpu` (none) | 60.1 | 59.9 | 0.2% | 16.6 | 18.5 | 20.1 | 7.3 | 17.7 | 0.28 | 5.24 | 56% | 122% | 76 / 65 |
+| `s-aff37` (`RUSTDROID_AFFINITY=auto`: cpu3–7 for all) | 60.0 | 59.7 | 0.2% | 16.6 | 18.4 | 20.1 | 7.3 | 17.8 | 0.30 | 5.30 | 54% | 117% | 81 / 68 |
+| `s-aff` (`7/3-6`; cpu7 refused, so effectively renderer on cpu3–6) | 60.0 | 59.8 | 0.6% | 16.6 | 18.5 | 21.3 | 7.3 | 17.5 | 0.31 | 5.32 | 56% | 117% | 77 / 66 |
+| `s-adpf` (`RUSTDROID_ADPF=1`) | 60.0 | 59.8 | 0.2% | 16.6 | 18.1 | 20.1 | 7.1 | 17.9 | 0.28 | 4.82 | 52% | 119% | 81 / 71 |
+| `s-nice` (`RUSTDROID_NICE=-10`) | 60.1 | 59.8 | 1.9% | 16.6 | 19.1 | 24.2 | 7.4 | 17.7 | 0.34 | 5.23 | 53% | 122% | 83 / 71 |
+
+None of them changes anything beyond run-to-run noise (the CPU temperature at
+the end follows the device's starting temperature more than the setting).
+The ADPF session is accepted (`APerformanceHint_createSession` for the
+engine, render and frame-build threads, 16.68 ms target), but with the clocks
+already at their maximum there is nothing for it to raise. So all three stay
+**off by default**; they remain as settings for other devices (a phone whose
+governor lets the clocks sag is where ADPF should matter).

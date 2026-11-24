@@ -494,7 +494,7 @@ impl Runner {
         let mut stats = Stats::new(self.opts.perf_log);
         // Thread placement, statistics and the ADPF session (`sched.rs`,
         // `perf.rs`).
-        crate::sched::engine_thread(self.opts.affinity, self.opts.nice);
+        crate::sched::engine_thread(self.opts.nice);
         let (mut recorder, reporter) = match self.opts.stats {
             true => {
                 let (r, p) = crate::perf::pair(engine.renderer().cloned());
@@ -502,7 +502,7 @@ impl Runner {
             }
             false => (None, None),
         };
-        crate::sched::Monitor::start(self.opts.affinity, reporter);
+        crate::sched::Monitor::start(self.opts.affinity, unsafe { libc::gettid() }, reporter);
         let mut hint: Option<crate::sched::Hint> = None;
         // The ADPF session is made once the renderer's threads are all there
         // (the frame build thread starts with the first frame).

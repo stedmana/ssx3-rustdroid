@@ -122,7 +122,8 @@ pub fn pair(renderer: Option<Renderer>) -> (Recorder, Reporter) {
 
 impl Reporter {
     /// Log the line (if anything was presented) and start a new window.
-    pub fn report(&mut self) {
+    /// `sets`: thread masks the monitor has (re)set so far.
+    pub fn report(&mut self, sets: u64) {
         let w = std::mem::take(&mut *self.window.lock().unwrap());
         let secs = self.since.elapsed().as_secs_f64();
         self.since = Instant::now();
@@ -139,7 +140,7 @@ impl Reporter {
             .map(|c| format!("{c}:{}", w.cpus[c]))
             .collect();
         log::info!(
-            "stats: t={:.0} fps={:.1} vsyncs/s={:.1} frame_ms p50={:.1} p95={:.1} p99={:.1} max={:.1} over20={} ; game_ms p50={:.1} p95={:.1} p99={:.1} ; {} ; engine_cpu {} ; threads {} ; {}",
+            "stats: t={:.0} masks_set={sets} fps={:.1} vsyncs/s={:.1} frame_ms p50={:.1} p95={:.1} p99={:.1} max={:.1} over20={} ; game_ms p50={:.1} p95={:.1} p99={:.1} ; {} ; engine_cpu {} ; threads {} ; {}",
             self.start.elapsed().as_secs_f64(),
             fps,
             w.vsyncs as f64 / secs,

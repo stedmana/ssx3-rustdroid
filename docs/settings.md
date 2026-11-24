@@ -89,8 +89,8 @@ They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
 | `RUSTDROID_TOUCH_SCALE` | reserved (M3) | unset = 100, `75`..`150` | Touch controls' size in percent. |
 | `RUSTDROID_DUAL_SCREEN` | reserved (M3) | unset = `auto`, `off` | Use a second display (AYN Thor) for the touch pad and map (`docs/dual-screen.md`). |
 | `RUSTDROID_STATS` | **used** (M5) | unset = off, `1` | Frame statistics in logcat every 5 s (`stats:` lines, tag `ssx3`): fps, frame-time p50/p95/p99, game time, the engine's stage timings per window, per-thread CPU use and CPUs, clocks, GPU load, temperatures (`perf.rs`, [m5-performance.md](m5-performance.md)). |
-| `RUSTDROID_AFFINITY` | **used** (M5) | see [m5-performance.md](m5-performance.md) | Thread placement (`sched.rs`): `auto` puts the engine thread on the fastest cluster and the renderer's threads on the next one; `off` leaves it to the system; `G/R` gives CPU lists (`7/3-6`). |
-| `RUSTDROID_ADPF` | **used** (M5) | see [m5-performance.md](m5-performance.md) | An ADPF performance hint session (Android 13+) for the engine and render threads, target one game frame. |
+| `RUSTDROID_AFFINITY` | **used** (M5) | unset = `off`, `auto`, `G/R` | Thread placement (`sched.rs`): `off` (default) leaves it to the system; `auto` keeps the engine's threads off the little cores; `G/R` gives CPU lists for the engine thread and the renderer's threads (`3-7/3-6`). Measured no gain on the Thor. |
+| `RUSTDROID_ADPF` | **used** (M5) | unset = off, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads, target one game frame. Measured no gain on the Thor. |
 | `RUSTDROID_NICE` | **used** (M5) | unset = unchanged, `-20`..`19` | The engine thread's nice value. |
 | `RUSTDROID_INPUT` | **used** (M5, measurements) | unset = none | Scripted pad 1 presses by frame, the headless runner's `SSX3_INPUT` format, or `@/path/file` (e.g. `scripts/bra2_input.txt` pushed to the device). |
 

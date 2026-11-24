@@ -11,7 +11,7 @@
 //! | `DUAL_SCREEN` | `1`, `0` | The pad on a second (presentation) display, e.g. the AYN Thor's bottom screen. Read by `SsxActivity`. |
 //! | `PERF_LOG` | `10` (seconds, `0` off) | How often frame pacing (fps, ms per frame, the engine's timing report) goes to logcat. |
 //! | `RUSTDROID_STATS` | `0`, `1` | Detailed frame statistics every 5 s (`stats:` lines: frame-time percentiles, engine timings per window, threads, clocks, GPU load, temperatures; `perf.rs`). |
-//! | `RUSTDROID_AFFINITY` | `off`, `auto`, `G/R` | Thread placement (`sched.rs`): the engine thread on the fastest cores, the renderer's on the next cluster. `G/R`: explicit CPU lists, e.g. `7/3-6`. |
+//! | `RUSTDROID_AFFINITY` | `off`, `auto`, `G/R` | Thread placement (`sched.rs`): `auto` keeps the engine's threads off the little cores. `G/R`: explicit CPU lists, e.g. `7/3-6`. |
 //! | `RUSTDROID_ADPF` | `0`, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads. |
 //! | `RUSTDROID_NICE` | unset, `-20`..`19` | The engine thread's nice value. |
 
@@ -31,8 +31,8 @@ pub enum TouchMode {
 /// Where the engine's threads run (`sched.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Affinity {
-    /// The fastest cluster for the engine thread, the next one for the
-    /// renderer's threads (from the CPUs' capacities).
+    /// The engine's threads off the slowest cluster (from the CPUs'
+    /// capacities; `sched::masks`).
     Auto,
     /// Wherever the system puts them.
     #[default]
