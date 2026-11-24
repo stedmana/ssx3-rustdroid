@@ -15,3 +15,12 @@ path = "src/main.rs"
 # winit and gilrs. `ee-threads` is the generated EE code (guest threads as
 # corosensei coroutines), the same feature set as the desktop headless build.
 ssx3-engine = { path = "../../ssx3/crates/ssx3-engine", default-features = false, features = ["ee-threads"] }
+
+# The `mimalloc` feature's allocator (Android only; C, built with the NDK's
+# clang). As in the app, `--no-default-features` keeps the system's scudo.
+[target.'cfg(target_os = "android")'.dependencies]
+mimalloc = { version = "0.1.48", default-features = false, optional = true }
+
+[features]
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc"]

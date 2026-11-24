@@ -35,6 +35,12 @@
 //! On the host this crate builds without any of that (only the
 //! platform-independent modules), so its unit tests run anywhere.
 
+/// The Rust allocator: mimalloc instead of Android's scudo (feature
+/// `mimalloc`, on by default; docs/m7-gpu-bezier-alloc.md).
+#[cfg(all(target_os = "android", feature = "mimalloc"))]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 pub mod input;
 pub mod numbers;
 pub mod onscreen;

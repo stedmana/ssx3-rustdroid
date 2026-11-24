@@ -66,11 +66,15 @@ ignored while a picked image is read in place), `SSX3_MEMCARD`, `SSX3_AUDIO`
 `SSX3_RENDER_SIZE`, `SSX3_RENDER_SCALE`, the debug switches.
 
 **App defaults for engine keys** (`settings::APP_DEFAULTS`, below the file;
-an empty value in the file restores the engine's default):
-
-| Key | App default | Why |
-| --- | --- | --- |
-| `SSX3_GPU_VU_SKIP` | `mat1,mat2` | The Bezier terrain's VU1 programs on the CPU instead of the GPU: on the Adreno 740 they kept the GPU saturated (27–47 fps in a race); on the CPU the race holds 60 fps ([m5-performance.md](m5-performance.md)). |
+an empty value in the file restores the engine's default): none at the
+moment. Until M7 the app set `SSX3_GPU_VU_SKIP=mat1,mat2` (the Bezier
+terrain's VU1 programs on the CPU: their GPU vertex shader kept the Adreno
+740 saturated, [m5-performance.md](m5-performance.md)). The engine's Bezier
+compute prepass (patch 0003) makes the GPU path faster than the CPU one and
+lighter on the CPU, so the app uses the engine's default again
+([m7-gpu-bezier-alloc.md](m7-gpu-bezier-alloc.md)). `SSX3_GPU_VU_SKIP=mat1,mat2`
+in the file still puts the terrain on the CPU; `SSX3_BEZIER_PREPASS=0` keeps
+the GPU terrain without the prepass (the old, slow shader).
 
 Upstream has **no draw-distance option**; the "modern graphics" toggles above
 are the full set (`ssx3/docs/plans/modern-graphics.md`).
