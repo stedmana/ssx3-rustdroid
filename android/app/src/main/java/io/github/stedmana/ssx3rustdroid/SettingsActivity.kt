@@ -122,12 +122,7 @@ class SettingsActivity : Activity() {
             "Mipmap bias for texture-pack replacements.",
             listOf("" to "Standard", "0.5" to "Soft", "-0.5" to "Sharp", "-1" to "Sharper"),
         ),
-        Section("Files"),
-        Text(
-            "SSX3_TEX_REPLACE", "Texture pack folder",
-            "Replacement textures (PNG files named by hash). Empty: textures/replace in the app's data folder. 0: off.",
-            "textures/replace (default)",
-        ),
+        Section("Texture packs", "HD texture packs (PCSX2 or ssx3-decomp format) are on the launcher's Texture packs screen."),
         Section("GPU driver", "Choose the driver itself on the launcher's GPU driver screen."),
         Text(
             "RUSTDROID_VK_DRIVER_ENV", "Mesa driver options",

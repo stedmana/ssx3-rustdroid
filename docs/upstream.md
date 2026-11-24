@@ -17,8 +17,9 @@ game beyond what is needed (upstream: no screenshots of large parts of the
 game), and never the generated code.
 
 Order of sending: A (a real bug, small), B (a diagnostic, small), the doc
-fix in C6 (one line), then the API discussion C1–C5 as one issue, and D
-whenever the app is public.
+fix in C6 (one line), then the API discussion C1–C5 as one issue (E is
+C1's minimal form as a PR), F (a feature, medium) and D whenever the app is
+public.
 
 ---
 
@@ -234,6 +235,29 @@ A one-line PR; could go with any of the above.
 
 ---
 
+## D. README: listing the Android front end
+
+ssx3-decomp's README lists the platforms in "Runs on macOS, Windows and
+Linux, plus an experimental browser build in its own repository
+([ssx3-web](https://github.com/andersfischernielsen/ssx3-web))." Suggested
+change, once this repository is public:
+
+> - Runs on macOS, Windows and Linux. Front ends in their own repositories:
+>   an experimental browser build ([ssx3-web](https://github.com/andersfischernielsen/ssx3-web))
+>   and an Android app ([ssx3-rustdroid](https://github.com/stedmana/ssx3-rustdroid):
+>   Vulkan, controllers, touch controls, AYN Thor dual screen; you build the
+>   APK yourself from your own disc).
+
+If upstream prefers a table (as the front-end list grows):
+
+| Front end | Platform | Repository | Status |
+| --- | --- | --- | --- |
+| `ssx3` | macOS, Windows, Linux | this repository | playable |
+| ssx3-web | browsers (WebGPU, JSPI) | [ssx3-web](https://github.com/andersfischernielsen/ssx3-web) | experimental |
+| ssx3-rustdroid | Android 10+, arm64, Vulkan 1.1 | [ssx3-rustdroid](https://github.com/stedmana/ssx3-rustdroid) | playable; performance work in progress (27–60 fps in races on Snapdragon 8 Gen 2) |
+
+---
+
 ## E. PR: `gpu::set_instance`, a front-end supplied wgpu instance
 
 > **Title:** gpu: let a front end supply the wgpu instance (custom Vulkan drivers)
@@ -261,23 +285,40 @@ it never calls it).
 
 ---
 
-## D. README: listing the Android front end
+## F. PR: PCSX2 texture packs, DDS, several pack folders, background loading
 
-ssx3-decomp's README lists the platforms in "Runs on macOS, Windows and
-Linux, plus an experimental browser build in its own repository
-([ssx3-web](https://github.com/andersfischernielsen/ssx3-web))." Suggested
-change, once this repository is public:
+**Branch:** `gfx-pcsx2-packs`. **Patch:** [`patches/0020-gfx-pcsx2-texture-packs.patch`](../patches/0020-gfx-pcsx2-texture-packs.patch).
+Details and measurements: [m7-texture-packs.md](m7-texture-packs.md).
 
-> - Runs on macOS, Windows and Linux. Front ends in their own repositories:
->   an experimental browser build ([ssx3-web](https://github.com/andersfischernielsen/ssx3-web))
->   and an Android app ([ssx3-rustdroid](https://github.com/stedmana/ssx3-rustdroid):
->   Vulkan, controllers, touch controls, AYN Thor dual screen; you build the
->   APK yourself from your own disc).
+> **Title:** gfx: load texture packs made for PCSX2 (and DDS replacements)
+>
+> HD packs for SSX 3 exist for PCSX2 (`textures/SLUS-20772/replacements/`),
+> named by PCSX2's hashes of the texture *in GS memory*
+> (`<TEX0Hash>-<CLUTHash>-<bits>`), which the draw-layer renderer never
+> has. This computes the same names from what `tex.rs` decodes: a GS
+> block's 256 bytes depend only on the texels in it (the swizzle inside a
+> block is fixed per format), so the blocks PCSX2 hashes (XXH3-64, row by
+> row of blocks) are rebuilt from the texels; small and partial-word
+> formats hash the unswizzled indices / TEXA-expanded colours, as PCSX2
+> does; the CLUT hash is XXH3 of the index-ordered 32-bit CLUT. Mipmapped
+> textures also get the names PCSX2 gives draws that sample their mip
+> levels.
+>
+> With Bl4ckH4nd's HD pack (1640 BC7 DDS files, made in PCSX2), 156 of the
+> 187 textures of the Metro City race match by name; the rest are not in
+> the pack.
+>
+> Also: `.dds` replacements (BC1, BC2, BC3, BC7 via `bcdec_rs`, or
+> uncompressed; their own mip chains); `SSX3_TEX_REPLACE` takes several
+> folders (`PATH`-style, the first wins) and searches subfolders, so a
+> PCSX2 pack folder can be dropped in as is; `SSX3_TEX_REPLACE_MAX` scales
+> big replacements down on load; replacements load on two worker threads
+> (`SSX3_TEX_REPLACE_ASYNC=0` for the old synchronous behaviour);
+> `SSX3_TEX_DUMP_NAMES=pcsx2|both` dumps under PCSX2's names (packs that
+> work in both); `SSX3_TEX_LOG=1` prints each texture's names. Renderer
+> only (the scripted race's RAM is unchanged). New dependencies:
+> `xxhash-rust` (xxh3 feature) and `bcdec_rs`, both pure Rust, no
+> transitive dependencies. Documented in `docs/options.md`.
 
-If upstream prefers a table (as the front-end list grows):
-
-| Front end | Platform | Repository | Status |
-| --- | --- | --- | --- |
-| `ssx3` | macOS, Windows, Linux | this repository | playable |
-| ssx3-web | browsers (WebGPU, JSPI) | [ssx3-web](https://github.com/andersfischernielsen/ssx3-web) | experimental |
-| ssx3-rustdroid | Android 10+, arm64, Vulkan 1.1 | [ssx3-rustdroid](https://github.com/stedmana/ssx3-rustdroid) | playable; performance work in progress (27–60 fps in races on Snapdragon 8 Gen 2) |
+(Before sending: rebase; check that the browser build still compiles (the
+loader threads are off on wasm32); no pack files or screenshots in the PR.)
