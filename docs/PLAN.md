@@ -37,7 +37,7 @@ _Drafted 2026-11-23, against ssx3-decomp `869b2ad`._
 | M4 import and polish | **done** (emulator; Thor checks pending: 120 Hz switching, real audio disconnects) | [m4-import-audio.md](m4-import-audio.md), [settings.md](settings.md) |
 | M5 performance and devices | **in progress**: the Adreno 740 device loss is fixed (patch 0001); races run at 27–60 fps on the Thor; next is the asynchronous depth readback | [m5-adreno.md](m5-adreno.md) |
 | M6 upstream and packaging | **in progress**: `scripts/build-apk.sh` (disc to signed release APK, 16 KB checks), release signing with a per-user key, CI (`.github/workflows/ci.yml`), the public README, upstream drafts ([upstream.md](upstream.md)); not sent upstream yet | this plan, M6 below |
-| M7 HD texture packs | **done** (desktop, emulator; Thor: see the record): PCSX2 packs (e.g. Bl4ckH4nd's HD pack) work as they are, by computing PCSX2's texture names in the renderer (patch 0020); a Texture packs screen (import zip/folder, order, on/off, delete, dumping) | [m7-texture-packs.md](m7-texture-packs.md) |
+| M7 HD texture packs | **done** (desktop, emulator, Thor at 60 fps): PCSX2 packs (e.g. Bl4ckH4nd's HD pack) work as they are, by computing PCSX2's texture names in the renderer (patch 0020); a Texture packs screen (import zip/folder, order, on/off, delete, dumping) | [m7-texture-packs.md](m7-texture-packs.md) |
 
 Names changed from the draft below: the repository is `ssx3-rustdroid`
 and the app's crate `crates/ssx3-rustdroid` (library `libssx3_rustdroid.so`),

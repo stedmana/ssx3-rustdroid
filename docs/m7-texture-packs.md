@@ -240,7 +240,21 @@ Launcher → **Texture packs** (`TexturePacksActivity.kt`, model and import in
 Screenshots (not in git): `F:\dev\work	expacks\shots\emu-*.png`,
 desktop ones in `F:\dev\work	expacks\desk\`.
 
-## 6. Limitations
+## 6. Results on the AYN Thor (arm64, Adreno 740, one session)
+
+Bl4ckH4nd's pack imported through the screen from the 386 MB zip in about
+15 s ("1640 PCSX2 images, 385.6 MB"). Metro City race: **196 of 242**
+textures found in the pack (base-level names), the HD HUD font,
+billboards, buildings and rider shown, no load errors. With
+`RUSTDROID_STATS=1`: **60 fps** from t=10 s on (frame time p99 18–19 ms, at
+most 3 frames over 20 ms per 5 s while new replacements stream in); the
+first 5 s window, the race loading in, had one 275 ms frame. RAM: the
+desktop reference race with the patch gives `7dcd9480…6ab87a65`, as
+before (renderer-only change).
+
+Screenshots (not in git): `F:\dev\work	expacks\shots	hor-hd-pack-*.png`.
+
+## 7. Limitations
 
 - PCSX2 **region** textures (`-r<W>x<H>-` names: CLAMP region modes or a
   recent upload smaller than the texture) are not matched; they are counted
