@@ -22,8 +22,11 @@
 //!   (`Engine::set_surface_size`), so the game fills a 16:9 or 20:9 screen.
 //! - **Input** ([`input`]): gamepad buttons, sticks, hats and triggers from
 //!   NativeActivity key and motion events, plus a keyboard fallback with the
-//!   desktop bindings, merged into PS2 pad 1. Touch controls are M3
-//!   ([`input::touch`]).
+//!   desktop bindings, merged into PS2 pad 1 with the touch controls.
+//! - **Touch controls** ([`onscreen`], [`input::touch`], [`ui`],
+//!   [`overlay`]): a virtual pad drawn in Rust over the game on the same
+//!   present pass, hidden while a gamepad is used; on a device with a second
+//!   screen (AYN Thor), the pad goes there instead ([`companion`]).
 //! - **Data** ([`paths`], [`settings`]): the disc image in the app's external
 //!   files folder (`/sdcard/Android/data/<package>/files/SSX 3 (USA).iso`),
 //!   saves and `settings.cfg` in internal storage, compiled pipelines in the
@@ -33,7 +36,10 @@
 //! platform-independent modules), so its unit tests run anywhere.
 
 pub mod input;
+pub mod onscreen;
+pub mod options;
 pub mod settings;
+pub mod ui;
 pub mod window;
 
 /// Where the image goes inside the surface.
@@ -76,9 +82,13 @@ pub mod fit {
 pub mod paths;
 
 #[cfg(target_os = "android")]
+pub mod companion;
+#[cfg(target_os = "android")]
 pub mod engine_thread;
 #[cfg(target_os = "android")]
 mod logging;
+#[cfg(target_os = "android")]
+pub mod overlay;
 #[cfg(target_os = "android")]
 pub mod present;
 #[cfg(target_os = "android")]

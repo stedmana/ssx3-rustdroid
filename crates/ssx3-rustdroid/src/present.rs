@@ -11,12 +11,19 @@
 //! A surface lives as long as its window [`Lease`]; the engine thread drops
 //! the presenter (surface first, then the window reference, then the lease)
 //! when the window goes.
+//!
+//! The same presenter draws the touch controls over the image (a list of
+//! [`Quad`]s, [`crate::overlay`]), and serves the companion screen (AYN
+//! Thor), where there is no image, only controls: that one prefers a
+//! non-blocking present mode so it never holds up the game's frame.
 
 use ndk::native_window::NativeWindow;
 use wgpu::rwh::{AndroidDisplayHandle, HasWindowHandle, RawDisplayHandle};
 
 use ssx3_engine::ssx3_ps2::gpu::GpuContext;
 
+use crate::overlay::Painter;
+use crate::ui::Quad;
 use crate::window::Lease;
 
 const BLIT: &str = r#"
@@ -68,15 +75,28 @@ pub struct Presenter {
     view_format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
+    painter: Painter,
+}
+
+/// How a presenter hands frames to the display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pacing {
+    /// FIFO: presenting waits for the display (paces the game loop).
+    Display,
+    /// Mailbox (else Immediate, else FIFO): presenting does not wait. For a
+    /// second screen drawn now and then.
+    NoWait,
 }
 
 impl Presenter {
     /// A surface on `window` (leased from the window slot), configured to the
-    /// window's size with FIFO presentation (locked to the display).
+    /// window's size; with [`Pacing::Display`], FIFO presentation (locked to
+    /// the display).
     pub fn new(
         ctx: &'static GpuContext,
         window: NativeWindow,
         lease: Lease<NativeWindow>,
+        pacing: Pacing,
     ) -> Result<Self, String> {
         let raw_window_handle = window
             .window_handle()
@@ -129,12 +149,19 @@ impl Presenter {
             caps.alpha_modes[0]
         };
         let (w, h) = window_size(&window);
+        let present_mode = match pacing {
+            Pacing::Display => wgpu::PresentMode::Fifo,
+            Pacing::NoWait => [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
+                .into_iter()
+                .find(|m| caps.present_modes.contains(m))
+                .unwrap_or(wgpu::PresentMode::Fifo),
+        };
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: w,
             height: h,
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             desired_maximum_frame_latency: 2,
             alpha_mode,
             view_formats: if view_format != format {
@@ -147,7 +174,7 @@ impl Presenter {
         let device = ctx.device.clone();
         surface.configure(&device, &config);
         log::info!(
-            "surface {w}x{h}, {format:?} (view {view_format:?}{}), {alpha_mode:?}, formats {:?}, present modes {:?}",
+            "surface {w}x{h}, {format:?} (view {view_format:?}{}), {alpha_mode:?}, {present_mode:?}, formats {:?}, present modes {:?}",
             if encode { ", encoding sRGB in the shader" } else { "" },
             caps.formats,
             caps.present_modes
@@ -183,7 +210,9 @@ impl Presenter {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let painter = Painter::new(&device, view_format, encode);
         Ok(Self {
+            painter,
             surface,
             window,
             _lease: lease,
@@ -221,11 +250,12 @@ impl Presenter {
     }
 
     /// Draw `image` (a view and its size; `None`: only `clear`) centred at
-    /// its aspect over `clear`, and present.
+    /// its aspect over `clear`, then `quads` over everything, and present.
     pub fn present(
         &mut self,
         image: Option<&(wgpu::TextureView, u32, u32)>,
         clear: wgpu::Color,
+        quads: &[Quad],
     ) -> Result<(), Skipped> {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
@@ -257,6 +287,8 @@ impl Presenter {
                 ],
             })
         });
+        let (sw, sh) = (self.config.width, self.config.height);
+        self.painter.prepare(&self.device, &self.queue, quads, sw, sh);
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -286,6 +318,7 @@ impl Presenter {
                 pass.set_bind_group(0, bg, &[]);
                 pass.draw(0..3, 0..1);
             }
+            self.painter.draw(&mut pass, quads.len(), sw, sh);
         }
         self.queue.submit(std::iter::once(enc.finish()));
         self.queue.present(frame);
