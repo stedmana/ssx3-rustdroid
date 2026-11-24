@@ -81,6 +81,18 @@ pub mod fit {
 
 pub mod paths;
 
+// M4: disc import (ISO 9660 check, the picked image as a descriptor).
+pub mod iso9660;
+pub mod iso_source;
+pub mod sha256;
+
+// M4: the AAudio output (Audio::Pull) and the JNI calls from the Kotlin
+// activities (disc descriptor, audio focus, display rate, disc check).
+#[cfg(target_os = "android")]
+pub mod audio;
+#[cfg(target_os = "android")]
+pub mod bridge;
+
 #[cfg(target_os = "android")]
 pub mod companion;
 #[cfg(target_os = "android")]

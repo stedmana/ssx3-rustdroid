@@ -3,6 +3,7 @@ package io.github.stedmana.ssx3rustdroid
 import android.app.NativeActivity
 import android.os.Build
 import android.os.Bundle
+import android.view.SurfaceHolder
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -24,9 +25,16 @@ import android.window.OnBackInvokedDispatcher
 class SsxActivity : NativeActivity() {
     private var backCallback: OnBackInvokedCallback? = null
     private lateinit var companion: CompanionScreen
+    /** Disc in place, audio focus, display rate ([GameHost]). */
+    private lateinit var host: GameHost
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        host = GameHost(this)
+        // Before super.onCreate: the native code starts there and looks for
+        // the disc at once.
+        host.handOverDisc(intent)
         super.onCreate(savedInstanceState)
+        host.onCreate()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -49,12 +57,24 @@ class SsxActivity : NativeActivity() {
 
     override fun onResume() {
         super.onResume()
+        host.onResume()
         companion.onResume()
     }
 
     override fun onPause() {
         companion.onPause()
+        host.onPause()
         super.onPause()
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        super.surfaceCreated(holder)
+        host.onSurface(holder.surface)
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        super.surfaceChanged(holder, format, width, height)
+        host.onSurface(holder.surface)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

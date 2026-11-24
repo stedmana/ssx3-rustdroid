@@ -7,15 +7,21 @@
 //! This module builds that provider:
 //!
 //! 1. `settings.cfg` in the save root (internal storage), `KEY=VALUE` lines,
-//!    `#` comments, the same keys. Push one with
-//!    `adb shell run-as <package> ...` or edit it from a future settings
-//!    screen.
+//!    `#` comments, the same keys. The launcher's settings screen
+//!    (`SettingsActivity.kt`) writes it; `adb shell run-as <package> ...`
+//!    works too. The format and every key are in `docs/settings.md`.
 //! 2. The app's defaults ([`Settings::defaults`]): what the front end found
 //!    (the disc image's path).
 //! 3. Otherwise the engine's own defaults.
 //!
 //! An empty value counts as unset (the engine's rule), so `SSX3_AO=` in the
 //! file restores a default.
+//!
+//! Besides the engine's `SSX3_*` keys, the file holds the front end's own
+//! (`RUSTDROID_*`, [`frontend`]); the engine never reads those.
+//! [`update_text`] is how a writer changes the file: it keeps comments,
+//! unknown keys and the order, so the settings screen and a hand edit can
+//! share it (`SettingsFile.kt` does the same in Kotlin).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -83,6 +89,81 @@ impl Settings {
     }
 }
 
+/// The front end's own keys (`docs/settings.md`). Switches are `1`/`0`;
+/// unset is the default.
+pub mod frontend {
+    /// Ask the display for the game rate (60 or 120 Hz): `Surface.setFrameRate`
+    /// and a matching display mode. Default on.
+    pub const MATCH_REFRESH: &str = "RUSTDROID_MATCH_REFRESH";
+    /// Reserved (M3): an FPS / frame-time overlay. Default off.
+    pub const SHOW_FPS: &str = "RUSTDROID_SHOW_FPS";
+    /// Reserved (M3): touch controls `auto` (hidden while a gamepad is in
+    /// use; the default), `on`, `off`.
+    pub const TOUCH: &str = "RUSTDROID_TOUCH";
+    /// Reserved (M3): the touch controls' opacity in percent (default 60).
+    pub const TOUCH_OPACITY: &str = "RUSTDROID_TOUCH_OPACITY";
+    /// Reserved (M3): the touch controls' size in percent (default 100).
+    pub const TOUCH_SCALE: &str = "RUSTDROID_TOUCH_SCALE";
+    /// Reserved (M3): a second display (AYN Thor) for the touch pad and
+    /// map: `auto` (default) or `off`.
+    pub const DUAL_SCREEN: &str = "RUSTDROID_DUAL_SCREEN";
+    /// Every front-end key.
+    pub const ALL: &[&str] = &[
+        MATCH_REFRESH,
+        SHOW_FPS,
+        TOUCH,
+        TOUCH_OPACITY,
+        TOUCH_SCALE,
+        DUAL_SCREEN,
+    ];
+}
+
+/// A value as a settings line writes it: quoted when the parser would
+/// otherwise change it (surrounding blanks, or quotes of its own); line
+/// breaks become spaces.
+pub fn format_value(v: &str) -> String {
+    let v = v.replace(['\r', '\n'], " ");
+    let quoted = v.len() >= 2 && v.starts_with('"') && v.ends_with('"');
+    if v != v.trim() || quoted {
+        format!("\"{v}\"")
+    } else {
+        v
+    }
+}
+
+/// The text of a settings file with `changes` applied: `Some(value)` sets a
+/// key (in place where the file has it, else appended at the end), `None`
+/// removes it. Comments, blank lines, other keys and their order are kept;
+/// a changed key the file sets twice keeps only its first line.
+pub fn update_text(text: &str, changes: &[(&str, Option<&str>)]) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut done: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        let key = (!t.starts_with('#'))
+            .then(|| t.split_once('='))
+            .flatten()
+            .map(|(k, _)| k.trim());
+        if let Some((k, v)) = key.and_then(|k| changes.iter().find(|(ck, _)| *ck == k)) {
+            if !done.contains(k) {
+                done.push(k);
+                if let Some(v) = v {
+                    out += &format!("{k}={}\n", format_value(v));
+                }
+            }
+            continue;
+        }
+        out += line;
+        out.push('\n');
+    }
+    for (k, v) in changes {
+        if let (false, Some(v)) = (done.contains(k), v) {
+            out += &format!("{k}={}\n", format_value(v));
+        }
+    }
+    out
+}
+
 /// `KEY=VALUE` lines; blank lines and `#` comments are skipped, whitespace
 /// around keys and values trimmed, values may be quoted.
 pub fn parse(text: &str) -> HashMap<String, String> {
@@ -129,5 +210,73 @@ mod tests {
         assert_eq!(s.file_keys(), ["SSX3_AO", "SSX3_ISO", "SSX3_SKIP_MOVIES"]);
         let p = s.into_provider();
         assert_eq!(p("SSX3_AO").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn update_keeps_comments_order_and_unknown_keys() {
+        let text = "# my settings\nSSX3_AO=1\n\nCUSTOM = x\nSSX3_TICK_HZ=60\nSSX3_AO=2\n";
+        let new = update_text(
+            text,
+            &[
+                ("SSX3_TICK_HZ", Some("120")),
+                ("SSX3_AO", None),
+                ("SSX3_FOV", Some("1.2")),
+                ("RUSTDROID_SHOW_FPS", Some("1")),
+                ("SSX3_GONE", None),
+            ],
+        );
+        assert_eq!(
+            new,
+            "# my settings\n\nCUSTOM = x\nSSX3_TICK_HZ=120\nSSX3_FOV=1.2\nRUSTDROID_SHOW_FPS=1\n"
+        );
+        let m = parse(&new);
+        assert_eq!(m.get("SSX3_TICK_HZ").map(String::as_str), Some("120"));
+        assert_eq!(m.get("CUSTOM").map(String::as_str), Some("x"));
+        assert!(!m.contains_key("SSX3_AO"));
+        // Idempotent.
+        assert_eq!(update_text(&new, &[("SSX3_TICK_HZ", Some("120"))]), new);
+        // From nothing; CRLF files come back as LF.
+        assert_eq!(
+            update_text("", &[("SSX3_AA", Some("fxaa"))]),
+            "SSX3_AA=fxaa\n"
+        );
+        assert_eq!(
+            update_text("A=1\r\nB=2\r\n", &[("B", Some("3"))]),
+            "A=1\nB=3\n"
+        );
+        // A commented-out key is a comment, not the key.
+        assert_eq!(
+            update_text("#SSX3_AA=fxaa\n", &[("SSX3_AA", Some(""))]),
+            "#SSX3_AA=fxaa\nSSX3_AA=\n"
+        );
+    }
+
+    #[test]
+    fn values_round_trip() {
+        for v in [
+            "",
+            "1",
+            "/sdcard/Android/data/x/files/My Pack",
+            " padded ",
+            "\"quoted\"",
+            "a=b",
+            "#hash",
+        ] {
+            let text = update_text("", &[("K", Some(v))]);
+            assert_eq!(
+                parse(&text).get("K").map(String::as_str),
+                Some(v),
+                "{text:?}"
+            );
+        }
+        let text = update_text("", &[("K", Some("two\nlines"))]);
+        assert_eq!(parse(&text)["K"], "two lines");
+    }
+
+    #[test]
+    fn frontend_keys_are_not_engine_keys() {
+        for k in frontend::ALL {
+            assert!(k.starts_with("RUSTDROID_"), "{k}");
+        }
     }
 }

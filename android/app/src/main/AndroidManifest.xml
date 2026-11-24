@@ -23,6 +23,13 @@
         android:name="android.hardware.touchscreen"
         android:required="false" />
 
+    <!-- Copying a picked disc image into app storage runs in a foreground
+         service (a few GB), with a progress notification. No storage
+         permission: the image comes through the system file picker. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="false"
         android:appCategory="game"
@@ -48,6 +55,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The launcher's settings (settings.cfg, read by the game at start). -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings" />
+
+        <!-- Keeps the app alive while it copies a disc image (DiscCopier). -->
+        <service
+            android:name=".CopyService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- The game. singleTask: one instance; launching it again brings the
              running game forward. Landscape either way up. Every
