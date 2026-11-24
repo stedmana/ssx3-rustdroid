@@ -128,6 +128,13 @@ class SettingsActivity : Activity() {
             "Replacement textures (PNG files named by hash). Empty: textures/replace in the app's data folder. 0: off.",
             "textures/replace (default)",
         ),
+        Section("GPU driver", "Choose the driver itself on the launcher's GPU driver screen."),
+        Text(
+            "RUSTDROID_VK_DRIVER_ENV", "Mesa driver options",
+            "For a custom (Turnip) driver only: NAME=value pairs separated by spaces, Mesa's FD_, TU_, IR3_ and MESA_ " +
+                "variables, e.g. TU_DEBUG=sysmem or FD_DEV_FEATURES=enable_tp_ubwc_flag_hint=1.",
+            "(none)",
+        ),
         Section("Controls and screens", "Reserved: these keys are stored now and used by an upcoming update."),
         Choice(
             "RUSTDROID_TOUCH", "Touch controls", "On-screen pad.",

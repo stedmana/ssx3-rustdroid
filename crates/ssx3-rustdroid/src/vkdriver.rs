@@ -462,7 +462,9 @@ mod android {
 
     fn sdk_version() -> u32 {
         let mut buf = [0 as c_char; 92];
-        let n = unsafe { libc::__system_property_get(c"ro.build.version.sdk".as_ptr(), buf.as_mut_ptr()) };
+        let n = unsafe {
+            libc::__system_property_get(c"ro.build.version.sdk".as_ptr(), buf.as_mut_ptr())
+        };
         if n <= 0 {
             return 0;
         }
@@ -628,15 +630,24 @@ mod tests {
 
     #[test]
     fn reads_meta_json_strings() {
-        assert_eq!(json_string(META, "name").as_deref(), Some("Turnip v27.0.0-R3"));
+        assert_eq!(
+            json_string(META, "name").as_deref(),
+            Some("Turnip v27.0.0-R3")
+        );
         assert_eq!(
             json_string(META, "libraryName").as_deref(),
             Some("libvulkan_freedreno.so")
         );
-        assert_eq!(json_string(META, "description").as_deref(), Some("Mesa \"c5ef4bd\""));
+        assert_eq!(
+            json_string(META, "description").as_deref(),
+            Some("Mesa \"c5ef4bd\"")
+        );
         assert_eq!(json_string(META, "minApi"), None);
         assert_eq!(json_string(META, "missing"), None);
-        assert_eq!(json_string(r#"{"a":"éx"}"#, "a").as_deref(), Some("éx"));
+        assert_eq!(
+            json_string("{\"a\":\"\\u00e9x\"}", "a").as_deref(),
+            Some("\u{e9}x")
+        );
     }
 
     #[test]

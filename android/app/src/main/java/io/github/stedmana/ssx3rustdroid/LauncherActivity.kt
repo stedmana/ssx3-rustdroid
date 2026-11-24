@@ -3,6 +3,7 @@ package io.github.stedmana.ssx3rustdroid
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -106,6 +107,7 @@ class LauncherActivity : Activity() {
         )
         val more = row()
         more.addView(button(getString(R.string.settings)) { startActivity(Intent(this, SettingsActivity::class.java)) })
+        more.addView(button(getString(R.string.gpu_driver)) { startActivity(Intent(this, DriverActivity::class.java)) })
         more.addView(button(getString(R.string.export_saves)) { exportSaves() })
         more.addView(button(getString(R.string.import_saves)) { importSaves() })
         column.addView(more)
@@ -131,6 +133,18 @@ class LauncherActivity : Activity() {
     override fun onResume() {
         super.onResume()
         DiscCopier.addListener(copyListener)
+        // A custom GPU driver that crashed the game's start, or failed in it.
+        val driverNews = listOfNotNull(DriverStore.checkCrash(this, gameRunning()), DriverStore.takeNotice(this))
+        if (driverNews.isNotEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle(getString(R.string.gpu_driver))
+                .setMessage(driverNews.joinToString("\n\n"))
+                .setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton(getString(R.string.gpu_driver)) { _, _ ->
+                    startActivity(Intent(this, DriverActivity::class.java))
+                }
+                .show()
+        }
         refresh()
         play.requestFocus()
     }
@@ -180,6 +194,8 @@ class LauncherActivity : Activity() {
         } else if (picked != null && !picked.seekable && src !is Source.Copied && !copying) {
             text.append("\n\n${picked.name} cannot be read in place: copy it into the app storage.")
         }
+        val driver = DriverStore.selected(this)?.let { id -> DriverStore.list(this).firstOrNull { it.id == id } }
+        text.append("\n\nGPU driver: ").append(driver?.name ?: "system")
         status.text = text
         val hasCopy = Disc.copyFile(this)?.isFile == true
         val canCopy = picked != null && !lost && !hasCopy && !copying
