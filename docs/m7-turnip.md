@@ -322,6 +322,9 @@ sessions used the cross-session lock.
   it first).
 - Qualcomm adrenotools packages (K11MCH1 v8xx, StevenMXZ v891) are listed and
   get adrenotools' file redirection, but were not tried.
+- **Import from file…** (the system file picker) was not driven on the
+  device; it feeds the same installer as the downloads (tested with four
+  formats).
 - `uiautomator dump` fails on the Thor; UI tests are by coordinates.
 - The download list asks 7 repositories at once (7 of the 60 unauthenticated
   requests per hour; repeated lists are mostly 304s from the ETag cache).
