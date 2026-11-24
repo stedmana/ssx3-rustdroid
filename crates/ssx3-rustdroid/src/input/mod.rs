@@ -12,9 +12,14 @@
 //!   The keyboard uses the desktop bindings: arrows, X/S/Z/A = ✕/○/□/△, Q/W =
 //!   L1/R1, 1/2 = L2/R2, Enter = Start, Right Shift = Select.
 //! - **Joystick motion** (sticks, the hat, analog triggers):
-//!   [`mapping::Axes`]. The hat is the d-pad; analog triggers press L2/R2
-//!   past half travel.
-//! - **Touch** ([`touch`], M3): an on-screen pad, merged the same way.
+//!   [`mapping::Axes`], one per device. The hat is the d-pad; analog
+//!   triggers press L2/R2 past half travel (with hysteresis).
+//! - **Touch** ([`touch`]): the on-screen pad on the main screen and the
+//!   companion pad on a second screen (AYN Thor). Those are hit-tested on the
+//!   engine thread, which owns their layouts, and merged there with the
+//!   physical pad ([`merge`]).
+//!
+//! `docs/controls.md` has the whole mapping.
 //!
 //! The pad is sampled by the game once per VSync, so a press that is released
 //! before the next VSync (a tap, `adb shell input keyevent`) would be lost:
@@ -64,15 +69,15 @@ impl Default for PadState {
     }
 }
 
-/// What each source holds, merged into pad 1.
+/// What the physical sources hold (keys and joysticks), merged into one
+/// pad. Touch is merged on top of it by [`merge`].
 #[derive(Debug, Default, Clone)]
 pub struct Controls {
     /// Buttons held through key events (gamepad buttons, keyboard).
     keys: u16,
-    /// The joystick axes (sticks, hat, triggers).
-    axes: mapping::Axes,
-    /// The on-screen pad (M3).
-    touch: PadState,
+    /// Each joystick's axes (sticks, hat, triggers), by Android device id:
+    /// a second controller does not overwrite the built-in one's state.
+    axes: Vec<(i32, mapping::Axes)>,
 }
 
 /// Whether an event was used (Android then skips its fallback handling,
@@ -99,15 +104,13 @@ impl Controls {
         }
     }
 
-    /// A joystick motion event's axis values (`value(axis)` for the Android
-    /// `AXIS_*` numbers).
-    pub fn joystick(&mut self, value: impl Fn(u32) -> f32) {
-        self.axes = mapping::Axes::read(value);
-    }
-
-    /// The on-screen pad's state (M3).
-    pub fn set_touch(&mut self, pad: PadState) {
-        self.touch = pad;
+    /// A joystick motion event's axis values from device `device`
+    /// (`value(axis)` for the Android `AXIS_*` numbers).
+    pub fn joystick(&mut self, device: i32, value: impl Fn(u32) -> f32) {
+        match self.axes.iter_mut().find(|(d, _)| *d == device) {
+            Some((_, a)) => a.update(value),
+            None => self.axes.push((device, mapping::Axes::read(value))),
+        }
     }
 
     /// Everything released (focus lost, a controller unplugged).
@@ -115,16 +118,37 @@ impl Controls {
         *self = Self::default();
     }
 
-    /// Pad 1 as the engine takes it. The sticks come from the joystick unless
-    /// it is centred and the touch pad is not.
+    /// The physical pad: every key and joystick button ORed; each stick from
+    /// the first joystick that deflects it.
     pub fn pad(&self) -> PadState {
-        let joy = self.axes.sticks();
-        let sticks = if joy == CENTRED { self.touch.sticks } else { joy };
-        PadState {
-            buttons: self.keys | self.axes.buttons() | self.touch.buttons,
-            sticks,
+        let mut p = PadState {
+            buttons: self.keys,
+            sticks: CENTRED,
+        };
+        for (_, a) in &self.axes {
+            p.buttons |= a.buttons();
+            p.sticks = merge_sticks(p.sticks, a.sticks());
         }
+        p
     }
+}
+
+/// Each stick (`[rx, ry]`, `[lx, ly]`) from `first` unless it is centred
+/// there, else from `second`.
+pub fn merge_sticks(first: [u8; 4], second: [u8; 4]) -> [u8; 4] {
+    let right = if first[..2] != CENTRED[..2] { &first } else { &second };
+    let left = if first[2..] != CENTRED[2..] { &first } else { &second };
+    [right[0], right[1], left[2], left[3]]
+}
+
+/// Pad 1 from the physical pad and the touch pads: buttons ORed; a deflected
+/// physical stick wins over a touch stick (each stick on its own), then the
+/// touch pads in order.
+pub fn merge(physical: PadState, touch: &[PadState]) -> PadState {
+    touch.iter().fold(physical, |p, t| PadState {
+        buttons: p.buttons | t.buttons,
+        sticks: merge_sticks(p.sticks, t.sticks),
+    })
 }
 
 /// Holds new presses for at least [`PressLatch::HOLD`] VSyncs, so taps shorter
@@ -179,6 +203,40 @@ mod tests {
         assert_eq!(c.key(k::BACK, true), Used::No);
         c.clear();
         assert_eq!(c.pad(), PadState::default());
+    }
+
+    #[test]
+    fn two_joysticks_do_not_overwrite_each_other() {
+        use super::mapping::axis;
+        let mut c = Controls::default();
+        c.joystick(1, |a| if a == axis::X { -1.0 } else { 0.0 });
+        c.joystick(2, |a| if a == axis::HAT_Y { 1.0 } else { 0.0 });
+        let p = c.pad();
+        assert_eq!(p.sticks, [0x80, 0x80, 0x00, 0x80]);
+        assert_eq!(p.buttons, pad::DOWN);
+        // Device 1 centres its stick: nothing deflects it any more.
+        c.joystick(1, |_| 0.0);
+        assert_eq!(c.pad().sticks, CENTRED);
+    }
+
+    #[test]
+    fn a_deflected_physical_stick_wins_over_touch() {
+        let physical = PadState {
+            buttons: pad::CROSS,
+            sticks: [0x80, 0x80, 0xFF, 0x80],
+        };
+        let touch = PadState {
+            buttons: pad::L1,
+            sticks: [0x10, 0x20, 0x00, 0x00],
+        };
+        let p = merge(physical, &[touch]);
+        assert_eq!(p.buttons, pad::CROSS | pad::L1);
+        // Left stick: physical (deflected); right stick: touch (physical centred).
+        assert_eq!(p.sticks, [0x10, 0x20, 0xFF, 0x80]);
+        // A centred physical stick lets the touch stick through.
+        assert_eq!(merge(PadState::default(), &[touch]).sticks, touch.sticks);
+        // Nothing from touch: the physical pad unchanged.
+        assert_eq!(merge(physical, &[PadState::default()]), physical);
     }
 
     #[test]

@@ -128,7 +128,7 @@ fn pump_input(app: &AndroidApp, controls: &mut Controls) {
                 return InputStatus::Unhandled;
             }
             let p = m.pointer_at_index(0);
-            controls.joystick(|axis| p.axis_value(axis.into()));
+            controls.joystick(m.device_id(), |axis| p.axis_value(axis.into()));
             InputStatus::Handled
         }
         // Touch: the on-screen pad is M3 (`input::touch`).

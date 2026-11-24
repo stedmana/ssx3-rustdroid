@@ -95,8 +95,22 @@ pub fn key_bit(code: u32) -> Option<u16> {
 /// Stick values within this of centre read as centred.
 pub const DEADZONE: f32 = 0.10;
 
-/// Analog triggers press L2/R2 past this.
+/// Analog triggers press L2/R2 past this...
 pub const TRIGGER_PRESS: f32 = 0.5;
+
+/// ...and release them below this (hysteresis: a trigger resting near the
+/// threshold does not chatter).
+pub const TRIGGER_RELEASE: f32 = 0.35;
+
+/// A digital trigger from an analog one, with hysteresis: `held` is its
+/// previous state.
+pub fn trigger(held: bool, v: f32) -> bool {
+    if held {
+        v > TRIGGER_RELEASE
+    } else {
+        v > TRIGGER_PRESS
+    }
+}
 
 /// A joystick's axes, as of its latest motion event.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -109,6 +123,9 @@ pub struct Axes {
     pub hat_y: f32,
     pub l2: f32,
     pub r2: f32,
+    /// L2/R2 as pressed (see [`trigger`]).
+    pub l2_held: bool,
+    pub r2_held: bool,
 }
 
 impl Axes {
@@ -117,6 +134,21 @@ impl Axes {
     /// `AXIS_RX`/`AXIS_RY` instead (taken when Z/RZ rest). The triggers are
     /// `LTRIGGER`/`RTRIGGER`, or `BRAKE`/`GAS`.
     pub fn read(value: impl Fn(u32) -> f32) -> Self {
+        let mut a = Self::default();
+        a.update(value);
+        a
+    }
+
+    /// The next motion event from the same device: as [`Axes::read`], with
+    /// the triggers' hysteresis carried over.
+    pub fn update(&mut self, value: impl Fn(u32) -> f32) {
+        let (l2_held, r2_held) = (self.l2_held, self.r2_held);
+        *self = Self::read_raw(value);
+        self.l2_held = trigger(l2_held, self.l2);
+        self.r2_held = trigger(r2_held, self.r2);
+    }
+
+    fn read_raw(value: impl Fn(u32) -> f32) -> Self {
         let either = |a: u32, b: u32| {
             let v = value(a);
             if v.abs() > DEADZONE {
@@ -134,6 +166,8 @@ impl Axes {
             hat_y: value(axis::HAT_Y),
             l2: value(axis::LTRIGGER).max(value(axis::BRAKE)),
             r2: value(axis::RTRIGGER).max(value(axis::GAS)),
+            l2_held: false,
+            r2_held: false,
         }
     }
 
@@ -152,10 +186,10 @@ impl Axes {
         if self.hat_y > 0.5 {
             b |= pad::DOWN;
         }
-        if self.l2 > TRIGGER_PRESS {
+        if self.l2_held {
             b |= pad::L2;
         }
-        if self.r2 > TRIGGER_PRESS {
+        if self.r2_held {
             b |= pad::R2;
         }
         b
@@ -213,5 +247,55 @@ mod tests {
         });
         assert_eq!(a.sticks(), [0x80, 0xFF, 0x00, 0x80]);
         assert_eq!(a.buttons(), pad::UP | pad::R2);
+    }
+
+    #[test]
+    fn triggers_have_hysteresis() {
+        let mut a = Axes::default();
+        let mut set = |l2: f32| {
+            a.update(|ax| if ax == axis::LTRIGGER { l2 } else { 0.0 });
+            a.buttons() & pad::L2 != 0
+        };
+        assert!(!set(0.45), "below the press point");
+        assert!(set(0.55), "pressed");
+        assert!(set(0.4), "still held above the release point");
+        assert!(!set(0.3), "released");
+        assert!(!set(0.45), "not pressed again until past the press point");
+    }
+
+    #[test]
+    fn brake_and_gas_are_triggers_too() {
+        let a = Axes::read(|ax| match ax {
+            axis::BRAKE => 1.0,
+            axis::GAS => 1.0,
+            _ => 0.0,
+        });
+        assert_eq!(a.buttons(), pad::L2 | pad::R2);
+    }
+
+    #[test]
+    fn right_stick_from_z_rz_or_rx_ry() {
+        let zrz = Axes::read(|ax| match ax {
+            axis::Z => 1.0,
+            axis::RZ => -1.0,
+            _ => 0.0,
+        });
+        assert_eq!(zrz.sticks(), [0xFF, 0x00, 0x80, 0x80]);
+        let rxry = Axes::read(|ax| match ax {
+            axis::RX => -1.0,
+            axis::RY => 1.0,
+            _ => 0.0,
+        });
+        assert_eq!(rxry.sticks(), [0x00, 0xFF, 0x80, 0x80]);
+    }
+
+    #[test]
+    fn hat_diagonals() {
+        let a = Axes::read(|ax| match ax {
+            axis::HAT_X => 1.0,
+            axis::HAT_Y => 1.0,
+            _ => 0.0,
+        });
+        assert_eq!(a.buttons(), pad::RIGHT | pad::DOWN);
     }
 }
