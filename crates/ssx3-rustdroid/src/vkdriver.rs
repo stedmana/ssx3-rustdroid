@@ -352,7 +352,10 @@ mod android {
             package.dir.join(&package.library).display()
         );
         let t0 = std::time::Instant::now();
-        match load(&package).and_then(|i| probe(&i).map(|a| (i, a))) {
+        let loaded = load(&package)
+            .and_then(|i| probe(&i).map(|a| (i, a)))
+            .and_then(|(i, a)| mapped(&package).map(|()| (i, a)));
+        match loaded {
             Ok((instance, info)) => {
                 log::info!(
                     "vk driver: {} loaded in {:.0} ms: adapter {} ({:?}), driver {} {}",
@@ -585,6 +588,25 @@ mod android {
         }
         .map_err(|e| format!("wgpu-hal: {e}"))?;
         Ok(unsafe { wgpu::Instance::from_hal::<wgpu::hal::api::Vulkan>(hal) })
+    }
+
+    /// The package's library is mapped in this process. adrenotools' hook
+    /// quietly opens the system driver when the custom one fails to load
+    /// (`hook_android_dlopen_ext: ... falling back!`), so an instance and an
+    /// adapter alone do not prove it is ours.
+    fn mapped(p: &Package) -> Result<(), String> {
+        let maps = std::fs::read_to_string("/proc/self/maps")
+            .map_err(|e| format!("/proc/self/maps: {e}"))?;
+        // The linker reports /data/data/<pkg>/... for /data/user/0/<pkg>/...
+        let tail = format!("/files/{DIR}/{}/{}", p.id, p.library);
+        if maps.lines().any(|l| l.ends_with(&tail)) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} did not load (the loader fell back to the system driver; see hook_impl in the log)",
+                p.library
+            ))
+        }
     }
 
     /// The instance's best adapter (as the engine will pick it).
