@@ -119,7 +119,11 @@ pub mod frontend {
     /// Ask the display for the game rate (60 or 120 Hz): `Surface.setFrameRate`
     /// and a matching display mode. Default on.
     pub const MATCH_REFRESH: &str = "RUSTDROID_MATCH_REFRESH";
-    /// Reserved (M3): an FPS / frame-time overlay. Default off.
+    /// The FPS readout (`fps.rs`): `off` (default), `top-left`,
+    /// `top-right`, `bottom-left`, `bottom-right` or `companion`.
+    pub const FPS: &str = "RUSTDROID_FPS";
+    /// The older, reserved FPS switch: `1` is the top left when
+    /// [`FPS`] is unset.
     pub const SHOW_FPS: &str = "RUSTDROID_SHOW_FPS";
     /// Reserved (M3): touch controls `auto` (hidden while a gamepad is in
     /// use; the default), `on`, `off`.
@@ -171,6 +175,7 @@ pub mod frontend {
         NICE,
         INPUT,
         MATCH_REFRESH,
+        FPS,
         SHOW_FPS,
         TOUCH,
         TOUCH_OPACITY,

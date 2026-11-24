@@ -18,9 +18,11 @@
 //! | `RUSTDROID_MAP_VIEW` | `course`, `follow` | The map's first view: the whole course, or following the player. |
 //! | `RUSTDROID_MAP_STYLE` | `outline`, `pixel` | The map's first style: smooth outlines, or pixel art. |
 //! | `RUSTDROID_MAP_FPS` | `30` (5-60) | How often the map is redrawn while a race runs. |
+//! | `RUSTDROID_FPS` (or `RUSTDROID_SHOW_FPS=1`: top left) | `off`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `companion` | The FPS readout (fps, 1% low, frame time, a graph; `fps.rs`): a corner of the main screen, or the second screen. |
 
 use std::time::Duration;
 
+use crate::fps::Position as FpsPosition;
 use crate::map::{Style as MapStyle, View as MapView};
 use crate::settings::Settings;
 
@@ -102,6 +104,8 @@ pub struct Options {
     pub map_style: MapStyle,
     /// Map redraws per second.
     pub map_fps: f32,
+    /// Where the FPS readout shows.
+    pub fps: FpsPosition,
 }
 
 impl Default for Options {
@@ -119,6 +123,7 @@ impl Default for Options {
             map_view: MapView::Course,
             map_style: MapStyle::Outline,
             map_fps: 30.0,
+            fps: FpsPosition::Off,
         }
     }
 }
@@ -224,7 +229,22 @@ impl Options {
                 })
             })
             .unwrap_or(d.map_style);
+        // The settings screen's key; the older reserved switch (1) still
+        // means the top left when it's unset.
+        let fps = match s
+            .get("RUSTDROID_FPS")
+            .or_else(|| s.get("RUSTDROID_SHOW_FPS"))
+        {
+            None => d.fps,
+            Some(v) => FpsPosition::parse(&v).unwrap_or_else(|| {
+                log::warn!(
+                    "RUSTDROID_FPS={v}: off, top-left, top-right, bottom-left, bottom-right or companion"
+                );
+                d.fps
+            }),
+        };
         Self {
+            fps,
             companion_map,
             map_view,
             map_style,
@@ -306,6 +326,28 @@ RUSTDROID_MAP_FPS=100",
             (MapView::Follow, MapStyle::Pixel)
         );
         assert_eq!(o.map_fps, 60.0);
+    }
+
+    #[test]
+    fn fps_option() {
+        let fps = |text: &str| Options::from_settings(&Settings::from_text(text)).fps;
+        assert_eq!(fps(""), FpsPosition::Off);
+        assert_eq!(fps("RUSTDROID_FPS=top-right"), FpsPosition::TopRight);
+        assert_eq!(fps("RUSTDROID_FPS=Bottom-Left"), FpsPosition::BottomLeft);
+        assert_eq!(fps("RUSTDROID_FPS=bottom-right"), FpsPosition::BottomRight);
+        assert_eq!(fps("RUSTDROID_FPS=companion"), FpsPosition::Companion);
+        assert_eq!(
+            fps("RUSTDROID_FPS=off
+RUSTDROID_SHOW_FPS=1"),
+            FpsPosition::Off
+        );
+        assert_eq!(fps("RUSTDROID_SHOW_FPS=1"), FpsPosition::TopLeft);
+        assert_eq!(
+            fps("RUSTDROID_FPS=
+RUSTDROID_SHOW_FPS=1"),
+            FpsPosition::TopLeft
+        );
+        assert_eq!(fps("RUSTDROID_FPS=sideways"), FpsPosition::Off);
     }
 
     #[test]

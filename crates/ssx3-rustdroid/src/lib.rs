@@ -27,6 +27,9 @@
 //!   [`overlay`]): a virtual pad drawn in Rust over the game on the same
 //!   present pass, hidden while a gamepad is used; on a device with a second
 //!   screen (AYN Thor), the pad goes there instead ([`companion`]).
+//! - **FPS readout** ([`fps`], `RUSTDROID_FPS`): the main screen's frame
+//!   rate, 1% low and frame time from present timestamps, drawn the same
+//!   way in a corner (clear of the touch controls) or on the second screen.
 //! - **Data** ([`paths`], [`settings`]): the disc image in the app's external
 //!   files folder (`/sdcard/Android/data/<package>/files/SSX 3 (USA).iso`),
 //!   saves and `settings.cfg` in internal storage, compiled pipelines in the
@@ -41,6 +44,7 @@
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+pub mod fps;
 pub mod input;
 pub mod map;
 pub mod numbers;
