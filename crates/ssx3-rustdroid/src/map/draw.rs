@@ -1,7 +1,9 @@
 //! Drawing the map: the layout (map area, standings panel, buttons), the two
 //! palettes, and one drawing routine for both canvases.
 
+use super::atlas;
 use super::canvas::{Align, Canvas, Rgba};
+use super::routes::Route;
 use super::shape::{fit_course, Rect, Shape, Xf, P2};
 use super::{Button, LiveMap, Marker, Style, View};
 use ssx3_racemap::race::{Phase, CHARACTERS};
@@ -77,6 +79,15 @@ impl Layout {
         ]
     }
 
+    /// A corner the map leaves for other overlays (the FPS readout): the
+    /// map area's bottom left. Only the course is drawn under it; pinned
+    /// markers keep out.
+    pub fn free_corner(&self) -> Rect {
+        let u = self.u;
+        let (w, h, m) = (200.0 * u, 64.0 * u, 8.0 * u);
+        [self.map[0] + m, self.map[1] + self.map[3] - h - m, w, h]
+    }
+
     pub fn button_at(&self, x: f32, y: f32) -> Option<Button> {
         let slop = 8.0 * self.u;
         self.buttons()
@@ -102,6 +113,8 @@ pub struct Palette {
     pub snow: Rgba,
     pub shade: Rgba,
     pub route: Rgba,
+    /// Minor side routes.
+    pub route_minor: Rgba,
     pub text: Rgba,
     pub muted: Rgba,
     pub dark: Rgba,
@@ -125,6 +138,7 @@ pub const OUTLINE: Palette = Palette {
     snow: [0.93, 0.96, 1.0, 1.0],
     shade: [0.62, 0.71, 0.84, 1.0],
     route: [0.44, 0.54, 0.69, 1.0],
+    route_minor: [0.27, 0.34, 0.45, 1.0],
     text: [0.94, 0.96, 0.99, 1.0],
     muted: [0.55, 0.63, 0.76, 1.0],
     dark: [0.03, 0.04, 0.07, 1.0],
@@ -146,6 +160,7 @@ pub const PIXEL: Palette = Palette {
     snow: [1.0, 1.0, 1.0, 1.0],
     shade: [0.55, 0.65, 0.90, 1.0],
     route: [0.45, 0.56, 0.88, 1.0],
+    route_minor: [0.30, 0.38, 0.66, 1.0],
     text: [1.0, 1.0, 1.0, 1.0],
     muted: [0.60, 0.70, 0.95, 1.0],
     dark: [0.02, 0.02, 0.06, 1.0],
@@ -203,6 +218,15 @@ fn ordinal(rank: i32) -> String {
     format!("{n}{suffix}")
 }
 
+/// A badge's letters: the name's first two (Mac and Moby both start
+/// with M), "?" for a rider the map does not know.
+fn initials(m: &Marker) -> String {
+    match m.character {
+        Some(_) => name(m).chars().take(2).collect::<String>().to_uppercase(),
+        None => "?".into(),
+    }
+}
+
 fn name(m: &Marker) -> &'static str {
     m.character
         .and_then(|c| CHARACTERS.get(c as usize).copied())
@@ -227,7 +251,7 @@ pub fn draw(map: &LiveMap, c: &mut dyn Canvas, w: f32, h: f32) {
             View::Course => {
                 if let Some(xf) = fit_course(shape, l.map, 56.0 * u) {
                     course(c, shape, &xf, p, u, 1.0);
-                    markers(map, c, &xf, p, u, 1.0, None, None);
+                    markers(map, c, &xf, p, u, 1.0, None, &[]);
                 }
             }
             View::Follow => follow(map, c, &l, shape, p),
@@ -314,7 +338,7 @@ fn backdrop(c: &mut dyn Canvas, l: &Layout, p: &Palette) {
 /// The course: halo, border, shadow and snow, then the start and finish.
 /// `zoom` scales the widths (the follow view draws wider).
 fn course(c: &mut dyn Canvas, s: &Shape, xf: &Xf, p: &Palette, u: f32, zoom: f32) {
-    course_lines(c, s, xf, p, u * zoom, None);
+    course_lines(c, s, &s.overview, xf, p, u * zoom, None);
     if let Some((at, dir)) = s.start {
         start_line(
             c,
@@ -335,62 +359,74 @@ fn course(c: &mut dyn Canvas, s: &Shape, xf: &Xf, p: &Palette, u: f32, zoom: f32
     }
 }
 
-fn course_lines(c: &mut dyn Canvas, s: &Shape, xf: &Xf, p: &Palette, u: f32, clip: Option<Rect>) {
-    let segs = |lines: &Vec<Vec<P2>>| -> Vec<(P2, P2)> {
+/// The race line (full width, layered) and `routes` (flat: thinner, and
+/// thinner and dimmer still for the minor ones), under it.
+#[allow(clippy::too_many_arguments)]
+fn course_lines(
+    c: &mut dyn Canvas,
+    s: &Shape,
+    routes: &[Route],
+    xf: &Xf,
+    p: &Palette,
+    u: f32,
+    clip: Option<Rect>,
+) {
+    let visible = |w: &[P2]| -> bool {
+        let Some(r) = clip else { return true };
+        let m = 60.0 * u;
+        let (x0, x1) = (w[0][0].min(w[1][0]), w[0][0].max(w[1][0]));
+        let (y0, y1) = (w[0][1].min(w[1][1]), w[0][1].max(w[1][1]));
+        !(x1 < r[0] - m || x0 > r[0] + r[2] + m || y1 < r[1] - m || y0 > r[1] + r[3] + m)
+    };
+    let segs = |lines: &mut dyn Iterator<Item = &Vec<P2>>| -> Vec<(P2, P2)> {
         let mut out = Vec::new();
         for l in lines {
             let pts: Vec<P2> = l.iter().map(|q| xf.apply(*q)).collect();
             for w in pts.windows(2) {
-                if let Some(r) = clip {
-                    let m = 60.0 * u;
-                    let (x0, x1) = (w[0][0].min(w[1][0]), w[0][0].max(w[1][0]));
-                    let (y0, y1) = (w[0][1].min(w[1][1]), w[0][1].max(w[1][1]));
-                    if x1 < r[0] - m
-                        || x0 > r[0] + r[2] + m
-                        || y1 < r[1] - m
-                        || y0 > r[1] + r[3] + m
-                    {
-                        continue;
-                    }
+                if visible(w) {
+                    out.push((w[0], w[1]));
                 }
-                out.push((w[0], w[1]));
             }
         }
         out
     };
-    let main = segs(&s.lines);
-    let routes = segs(&s.routes);
+    let main = segs(&mut s.lines.iter());
+    let major = segs(&mut routes.iter().filter(|r| r.major).map(|r| &r.points));
+    let minor = segs(&mut routes.iter().filter(|r| !r.major).map(|r| &r.points));
     let t = p.track * u;
-    let rt = (t * 0.42).max(c.unit() * 0.5);
+    let px = c.unit();
+    let rt = (t * 0.36).max(px * 0.5);
+    let rm = (t * 0.2).max(px * 0.5);
     let e = p.edge * u;
     let halo = p.halo * u;
     let drop = p.drop * u;
-    // Layer by layer over every segment, so joints merge into one shape.
+    // Side routes first, flat, so the race line covers where they join.
+    for (a, b) in minor.iter() {
+        c.capsule(*a, *b, rm + (e * 0.5).max(px * 0.5), p.border);
+    }
+    for (a, b) in minor.iter() {
+        c.capsule(*a, *b, rm, p.route_minor);
+    }
+    for (a, b) in major.iter() {
+        c.capsule(*a, *b, rt + (e * 0.7).max(px * 0.5), p.border);
+    }
+    for (a, b) in major.iter() {
+        c.capsule(*a, *b, rt, p.route);
+    }
+    // The race line layer by layer over every segment, so joints merge into
+    // one shape.
     if halo > 0.0 {
-        for (a, b) in routes.iter() {
-            c.capsule(*a, *b, rt + e + halo, p.glow);
-        }
         for (a, b) in main.iter() {
             c.capsule(*a, *b, t + e + halo, p.glow);
         }
     }
-    for (a, b) in routes.iter() {
-        c.capsule(*a, *b, rt + e, p.border);
-    }
     for (a, b) in main.iter() {
         c.capsule(*a, *b, t + e, p.border);
-    }
-    for (a, b) in routes.iter() {
-        c.capsule(*a, *b, rt, p.shade);
     }
     for (a, b) in main.iter() {
         c.capsule(*a, *b, t, p.shade);
     }
     // The snow, lifted up a little off its shaded underside.
-    for (a, b) in routes.iter() {
-        let (a, b) = ([a[0], a[1] - drop * 0.5], [b[0], b[1] - drop * 0.5]);
-        c.capsule(a, b, (rt - drop * 0.4).max(c.unit() * 0.5), p.route);
-    }
     for (a, b) in main.iter() {
         let (a, b) = ([a[0], a[1] - drop], [b[0], b[1] - drop]);
         c.capsule(a, b, (t - drop * 0.5).max(u), p.snow);
@@ -426,7 +462,7 @@ fn checkered(c: &mut dyn Canvas, at: P2, ang: f32, p: &Palette, u: f32) {
 /// `clip`: the follow view's area (riders outside are pinned to its edge).
 /// The riders: back markers first, the leader over them, the player on top.
 /// `clip`: the follow view's area (riders outside are pinned to its edge).
-/// `avoid`: a box pinned markers keep out of (the inset).
+/// `avoid`: boxes pinned markers keep out of (the inset, the free corner).
 #[allow(clippy::too_many_arguments)]
 fn markers(
     map: &LiveMap,
@@ -436,7 +472,7 @@ fn markers(
     u: f32,
     zoom: f32,
     clip: Option<Rect>,
-    avoid: Option<Rect>,
+    avoid: &[Rect],
 ) {
     let mut order: Vec<&Marker> = map.markers.iter().collect();
     order.sort_by_key(|m| (m.human, std::cmp::Reverse(m.rank)));
@@ -454,20 +490,38 @@ fn markers(
             if q[0] < x0 || q[0] > x1 || q[1] < y0 || q[1] > y1 {
                 edge = true;
                 q = [q[0].clamp(x0, x1), q[1].clamp(y0, y1)];
-                if let Some(a) = avoid {
-                    if q[0] < a[0] + a[2] + inset && q[1] < a[1] + a[3] + inset {
-                        // Under the inset: to its edge, whichever is nearer.
-                        if (a[0] + a[2] + inset - q[0]) < (a[1] + a[3] + inset - q[1]) {
-                            q[0] = a[0] + a[2] + inset;
-                        } else {
-                            q[1] = a[1] + a[3] + inset;
-                        }
-                    }
+                for a in avoid {
+                    q = push_out(q, *a, inset, [x0, y0, x1, y1]);
                 }
             }
         }
         marker(map, c, m, q, xf.screen_angle(m.heading), p, u * zoom, edge);
     }
+}
+
+/// `q` moved out of box `a` grown by `margin`, to its nearest edge that is
+/// inside `bounds` (x0, y0, x1, y1); unmoved when outside.
+fn push_out(q: P2, a: Rect, margin: f32, bounds: [f32; 4]) -> P2 {
+    let (l, t, r, b) = (
+        a[0] - margin,
+        a[1] - margin,
+        a[0] + a[2] + margin,
+        a[1] + a[3] + margin,
+    );
+    if q[0] <= l || q[0] >= r || q[1] <= t || q[1] >= b {
+        return q;
+    }
+    let [x0, y0, x1, y1] = bounds;
+    [
+        (q[0] - l, [l, q[1]], l >= x0),
+        (r - q[0], [r, q[1]], r <= x1),
+        (q[1] - t, [q[0], t], t >= y0),
+        (b - q[1], [q[0], b], b <= y1),
+    ]
+    .into_iter()
+    .filter(|c| c.2)
+    .min_by(|a, b| a.0.total_cmp(&b.0))
+    .map_or(q, |c| c.1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -483,42 +537,81 @@ fn marker(
 ) {
     let col = character_colour(m.character);
     let px = c.unit();
+    let pixel = px > 1.0;
     let ranked = map.status.as_ref().is_some_and(|s| s.ranked);
-    let label = if ranked {
-        (m.rank + 1).to_string()
-    } else {
-        name(m).chars().next().unwrap_or('?').to_string()
-    };
     // In pixels a digit needs a disc of at least 11 (5x7 glyph and a rim).
-    let min_r = if px > 1.0 { 5.5 * px } else { 0.0 };
+    let min_r = if pixel { 5.5 * px } else { 0.0 };
     if edge {
         // Off the view: a small pin at the edge.
-        let r = (13.0 * u).max(if px > 1.0 { 3.5 * px } else { 0.0 });
+        let r = (13.0 * u).max(if pixel { 3.5 * px } else { 0.0 });
         c.disc(q, r + 3.0 * u.max(px / 3.0), p.border);
         c.disc(q, r, alpha(col, 0.9));
         return;
     }
+    // The rider's face in a ring of their colour; the player's ring is
+    // white, wider, with a glow and the heading arrow. Without a face (no
+    // disc read yet, an unlockable rider): a badge of their colour with
+    // their initials.
+    let (r, ring) = if m.human {
+        ((27.0 * u).max(min_r + 2.0 * px), (5.0 * u).max(px))
+    } else {
+        ((21.0 * u).max(min_r + px), (3.5 * u).max(px))
+    };
     if m.human {
-        let r = (25.0 * u).max(min_r + px);
         let (s, co) = ang.sin_cos();
-        let d = r + (12.0 * u).max(2.5 * px);
+        let d = r + ring + (13.0 * u).max(2.5 * px);
         let tip = [q[0] + co * d, q[1] + s * d];
+        if !pixel {
+            c.disc(q, r + ring + 14.0 * u, alpha(p.snow, 0.10));
+            c.disc(q, r + ring + 8.0 * u, alpha(p.snow, 0.14));
+        }
         c.arrow(tip, (16.0 * u).max(4.0 * px), ang, p.border);
         c.arrow(tip, (11.0 * u).max(2.6 * px), ang, p.snow);
-        c.disc(q, r + (5.0 * u).max(px), p.border);
-        c.disc(q, r + (2.0 * u).max(px * 0.0), p.snow);
-        c.disc(q, r - (3.0 * u).max(px), col);
-        c.text(&label, q, 22.0 * u, Align::Centre, p.dark);
-    } else {
-        let r = (19.0 * u).max(min_r);
-        c.disc(q, r + (4.0 * u).max(px), p.border);
-        if ranked && m.rank == 0 {
-            c.disc(q, r + u, GOLD);
-            c.disc(q, r - (3.0 * u).max(px), col);
+    }
+    c.disc(q, r + ring + (3.0 * u).max(px), p.border);
+    c.disc(q, r + ring, if m.human { p.snow } else { col });
+    let face_r = r - if m.human { 0.0 } else { (1.0 * u).max(0.0) };
+    let face = m
+        .character
+        .is_some_and(|ch| c.portrait(q, face_r, ch as u32));
+    if !face {
+        c.disc(q, face_r, if m.human { col } else { alpha(col, 0.92) });
+        if pixel {
+            // One glyph fits: the place, else the initial.
+            let label = if ranked {
+                (m.rank + 1).to_string()
+            } else {
+                initials(m)[..1].to_string()
+            };
+            c.text(&label, q, 7.0 * px, Align::Centre, p.dark);
         } else {
-            c.disc(q, r, col);
+            c.text(&initials(m), q, face_r * 0.78, Align::Centre, p.dark);
         }
-        c.text(&label, q, 18.0 * u, Align::Centre, p.dark);
+    }
+    // The place, on a tag at the lower right (gold, silver, bronze for the
+    // first three).
+    if ranked && (face || !pixel) {
+        let digits = (m.rank + 1).to_string();
+        let th = if pixel { 7.0 * px } else { 15.0 * u };
+        let tw = c.text_width(&digits, th);
+        let (hw, hh) = if pixel {
+            (tw / 2.0 + px, th / 2.0 + px)
+        } else {
+            ((tw / 2.0 + 5.0 * u).max(11.0 * u), 11.0 * u)
+        };
+        // Mostly outside the face in pixels (the glyph is big there).
+        let k = if pixel { 1.0 } else { 0.74 };
+        let t = [q[0] + k * (r + ring), q[1] + k * (r + ring)];
+        let bg = if m.rank < 3 {
+            rank_colour(m.rank, p)
+        } else {
+            p.panel
+        };
+        let fg = if m.rank < 3 { p.dark } else { p.text };
+        let b = (2.5 * u).max(px);
+        c.rect(t, [hw + b, hh + b], hh + b, 0.0, p.border);
+        c.rect(t, [hw, hh], if pixel { 0.0 } else { hh }, 0.0, bg);
+        c.text(&digits, [t[0], t[1]], th, Align::Centre, fg);
     }
     if m.finished {
         // A small chequered tag.
@@ -556,20 +649,24 @@ fn follow(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, s: &Shape, p: &Palette)
         // No player: the course view.
         if let Some(xf) = fit_course(s, r, 56.0 * u) {
             course(c, s, &xf, p, u, 1.0);
-            markers(map, c, &xf, p, u, 1.0, None, None);
+            markers(map, c, &xf, p, u, 1.0, None, &[]);
         }
         return;
     };
-    // About 200 m from the player to the top of the view.
-    let scale = r[3] * 0.64 / 20_000.0;
+    // The player a fixed way below the centre (68 % down: the look-ahead),
+    // the top of the view `ahead` beyond them: further the faster they go
+    // (`camera.rs`).
+    let ahead = map.follow_ahead();
+    let scale = r[3] * 0.64 / ahead;
     let xf = Xf {
         centre,
         angle,
         scale,
         origin: [r[0] + r[2] / 2.0, r[1] + r[3] * 0.68],
     };
-    let zoom = 2.4;
-    course_lines(c, s, &xf, p, u * zoom, Some(r));
+    // The track narrows a little as the view zooms out (2.4 at 200 m).
+    let zoom = 2.4 * (20_000.0 / ahead).sqrt().clamp(0.75, 1.15);
+    course_lines(c, s, &s.routes, &xf, p, u * zoom, Some(r));
     if let Some((at, dir)) = s.start {
         start_line(
             c,
@@ -592,7 +689,7 @@ fn follow(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, s: &Shape, p: &Palette)
     let iw = (r[2] * 0.30).max(150.0 * u);
     let ih = (r[3] * 0.36).max(150.0 * u);
     let inset = [r[0] + 18.0 * u, r[1] + 18.0 * u, iw, ih];
-    markers(map, c, &xf, p, u, 1.2, Some(r), Some(inset));
+    markers(map, c, &xf, p, u, 1.2, Some(r), &[inset, l.free_corner()]);
     let mid = [inset[0] + iw / 2.0, inset[1] + ih / 2.0];
     c.rect(
         mid,
@@ -615,7 +712,8 @@ fn follow(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, s: &Shape, p: &Palette)
             drop: 0.0,
             ..*p
         };
-        course_lines(c, s, &ixf, &mini, u * 0.4, None);
+        let major: Vec<Route> = s.overview.iter().filter(|r| r.major).cloned().collect();
+        course_lines(c, s, &major, &ixf, &mini, u * 0.4, None);
         if let Some((at, dir)) = s.finish {
             checkered(
                 c,
@@ -770,11 +868,20 @@ fn panel(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, p: &Palette) {
         } else {
             (row_h * 0.3).min(17.0 * u)
         };
-        c.disc([x + cr, mid], cr + (3.0 * u).max(px), p.border);
-        c.disc([x + cr, mid], cr, col);
-        if !pixel {
-            let initial = name(m).chars().next().unwrap_or('?').to_string();
-            c.text(&initial, [x + cr, mid], cr * 1.05, Align::Centre, p.dark);
+        // The face in a ring of the rider's colour, else a badge.
+        let at = [x + cr, mid];
+        c.disc(at, cr + (3.0 * u).max(px), p.border);
+        let face = m.character.is_some_and(|ch| {
+            !pixel && atlas::has_portrait(ch as u32) && {
+                c.disc(at, cr, col);
+                c.portrait(at, cr - (2.5 * u).max(px), ch as u32)
+            }
+        });
+        if !face {
+            c.disc(at, cr, col);
+            if !pixel {
+                c.text(&initials(m), at, cr * 0.85, Align::Centre, p.dark);
+            }
         }
         x += 2.0 * cr + if pixel { 3.0 * px } else { 14.0 * u };
         let gap = if m.finished {
@@ -1053,6 +1160,30 @@ mod tests {
                 assert!(r[2] > 40.0 * l.u && r[3] > 40.0 * l.u);
             }
         }
+    }
+
+    #[test]
+    fn pins_keep_out_of_boxes() {
+        let b = [0.0, 0.0, 1000.0, 1000.0];
+        // Nearer the box's right edge than its top.
+        assert_eq!(
+            push_out([90.0, 50.0], [0.0, 0.0, 100.0, 200.0], 10.0, b),
+            [110.0, 50.0]
+        );
+        // Outside: unmoved.
+        assert_eq!(
+            push_out([300.0, 50.0], [0.0, 0.0, 100.0, 200.0], 10.0, b),
+            [300.0, 50.0]
+        );
+        // The nearest edge (left) is off bounds: the next one.
+        assert_eq!(
+            push_out([5.0, 150.0], [0.0, 100.0, 100.0, 100.0], 10.0, b),
+            [5.0, 90.0]
+        );
+        let l = Layout::new(1240.0, 1080.0);
+        let f = l.free_corner();
+        assert!(f[0] >= l.map[0] && f[1] + f[3] <= l.map[1] + l.map[3]);
+        assert!(f[0] + f[2] <= l.map[0] + l.map[2]);
     }
 
     #[test]

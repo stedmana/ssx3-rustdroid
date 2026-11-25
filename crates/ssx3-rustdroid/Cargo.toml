@@ -19,6 +19,10 @@ default = ["mimalloc"]
 # scudo (docs/m7-gpu-bezier-alloc.md). `--no-default-features` keeps scudo.
 mimalloc = ["dep:mimalloc"]
 
+[build-dependencies]
+# Reads the race map's font (assets/fonts) for its signed-distance atlas.
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
+
 [dependencies]
 log = "0.4"
 # The race map's data (riders, course paths) read from guest RAM.

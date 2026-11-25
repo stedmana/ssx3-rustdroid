@@ -3,7 +3,8 @@
 //! - [`QuadCanvas`] (the Outline style): [`Quad`]s for the overlay shader,
 //!   antialiased signed-distance shapes at the screen's resolution. A track
 //!   segment is a capsule: a rounded box as long as the segment, turned
-//!   along it, with the corner radius of its half width.
+//!   along it, with the corner radius of its half width. Text is the smooth
+//!   font ([`super::font`]).
 //! - [`PixelCanvas`] (the Pixel style): a small RGBA image (a fifth of the
 //!   screen each way) with hard-edged shapes, a 5×7 font at whole multiples
 //!   and no blending, scaled up with nearest-neighbour filtering by the
@@ -11,6 +12,7 @@
 //!
 //! Coordinates are always screen pixels; the pixel canvas divides them.
 
+use super::atlas;
 use crate::ui::{font, kind, Quad};
 
 pub type Rgba = [f32; 4];
@@ -40,6 +42,11 @@ pub trait Canvas {
     /// Text `height` pixels tall (7 font pixels) at `p` (its vertical
     /// centre, and its left/centre/right end).
     fn text(&mut self, s: &str, p: [f32; 2], height: f32, align: Align, c: Rgba);
+    /// Character `slot`'s face ([`super::portraits`]) in a disc of radius
+    /// `r` at `p`, when the atlas has it; false (and nothing drawn) if not.
+    fn portrait(&mut self, _p: [f32; 2], _r: f32, _slot: u32) -> bool {
+        false
+    }
     /// The width `s` takes at `height`.
     fn text_width(&self, s: &str, height: f32) -> f32 {
         let px = self.font_px(height);
@@ -109,13 +116,32 @@ impl Canvas for QuadCanvas<'_> {
     }
 
     fn text(&mut self, s: &str, p: [f32; 2], height: f32, align: Align, c: Rgba) {
+        // The smooth font (`font.rs`), a touch bolder when small.
         let w = self.text_width(s, height);
         let x = match align {
-            Align::Left => p[0] + w / 2.0,
-            Align::Centre => p[0],
-            Align::Right => p[0] - w / 2.0,
+            Align::Left => p[0],
+            Align::Centre => p[0] - w / 2.0,
+            Align::Right => p[0] - w,
         };
-        crate::ui::text(self.out, s, x, p[1], height, c);
+        let weight = ((18.0 - height) / 12.0).clamp(0.0, 0.6);
+        super::font::text(self.out, s, x, p[1], height, c, weight);
+    }
+
+    fn text_width(&self, s: &str, height: f32) -> f32 {
+        super::font::width(s, height)
+    }
+
+    fn portrait(&mut self, p: [f32; 2], r: f32, slot: u32) -> bool {
+        if !atlas::has_portrait(slot) {
+            return false;
+        }
+        self.out.push(Quad {
+            centre: p,
+            half: [r, r],
+            colour: [1.0; 4],
+            params: [(atlas::PORTRAIT_BASE + slot) as f32, 0.0, kind::IMAGE, 0.0],
+        });
+        true
     }
 }
 
@@ -345,9 +371,79 @@ impl Canvas for PixelCanvas {
         }
     }
 
+    fn portrait(&mut self, p: [f32; 2], r: f32, slot: u32) -> bool {
+        if !atlas::has_portrait(slot) {
+            return false;
+        }
+        // The face at the image's resolution: each pixel the average of the
+        // part of the face it covers, in a few colour steps (the palette's
+        // look), hard-edged like the discs.
+        let img = atlas::snapshot().1;
+        let (p, r) = (self.s(p), self.r(r));
+        let (cx, cy) = (p[0].round(), p[1].round());
+        let r2 = (r + 0.25) * (r + 0.25);
+        let x0 = (cx - r - 1.0).floor().max(0.0) as i32;
+        let y0 = (cy - r - 1.0).floor().max(0.0) as i32;
+        let x1 = ((cx + r + 1.0).ceil() as i32).min(self.w as i32 - 1);
+        let y1 = ((cy + r + 1.0).ceil() as i32).min(self.h as i32 - 1);
+        let side = 2.0 * (r + 0.25);
+        let steps = 6.0;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (fx, fy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                if fx * fx + fy * fy > r2 {
+                    continue;
+                }
+                let mut sum = [0.0f32; 4];
+                for (sx, sy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                    let u = (x as f32 + sx - cx) / side + 0.5;
+                    let v = (y as f32 + sy - cy) / side + 0.5;
+                    let t = atlas::portrait_at(&img, slot, u, v);
+                    for k in 0..4 {
+                        sum[k] += t[k] / 4.0;
+                    }
+                }
+                let q = |v: f32| (v * steps).round() / steps;
+                self.put(x, y, [q(sum[0]), q(sum[1]), q(sum[2]), 1.0]);
+            }
+        }
+        true
+    }
+
     fn font_px(&self, height: f32) -> f32 {
         // Whole multiples of the image pixel.
         let k = (height / font::H as f32 / self.pixel).round().max(1.0);
         k * self.pixel
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portraits_only_when_the_atlas_has_them() {
+        // Slots 12 and 13: no character uses them (other tests draw riders).
+        let face: Vec<u8> = (0..atlas::PORTRAIT * atlas::PORTRAIT)
+            .flat_map(|_| [10, 200, 30, 255])
+            .collect();
+        atlas::set_portrait(12, &face);
+        let mut out = Vec::new();
+        let mut q = QuadCanvas { out: &mut out };
+        assert!(!q.portrait([50.0, 50.0], 20.0, 13));
+        assert!(q.portrait([50.0, 50.0], 20.0, 12));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].params[2], kind::IMAGE);
+        assert_eq!(out[0].params[0], (atlas::PORTRAIT_BASE + 12) as f32);
+        // Pixels: the face's colour inside the disc, nothing outside it.
+        let mut p = PixelCanvas::new(100, 100, 5);
+        p.clear([0.0, 0.0, 0.0, 1.0]);
+        assert!(!p.portrait([50.0, 50.0], 30.0, 13));
+        assert!(p.portrait([50.0, 50.0], 30.0, 12));
+        let at = |x: u32, y: u32| p.data[(y * p.w + x) as usize];
+        let c = at(10, 10);
+        assert_eq!(c & 0xff, (10.0f32 / 255.0 * 6.0).round() as u32 * 255 / 6);
+        assert!((c >> 8 & 0xff) > 150);
+        assert_eq!(at(0, 0), pack([0.0, 0.0, 0.0, 1.0]));
     }
 }

@@ -154,7 +154,7 @@ the map screen says so ("NO RACE"); a course without paths shows
 
 Landscape (1240x1080, the Thor): the map on the left, a 360-unit panel on
 the right with the course name and phase, the **standings** (place,
-character colour chip with initial, name, gap to the leader in metres, or
+the rider's face (M8; a colour chip with initials before), name, gap to the leader in metres, or
 FIN), the player's **place and speed**, a **progress strip** (every rider
 on the race from start to the chequered flag, with the distance to go),
 and four buttons: **VIEW** (course / follow), **STYLE** (smooth / pixel),
@@ -168,7 +168,8 @@ when places change.
   right (level to 55 degrees down, never uphill), whichever shows it
   larger; top to bottom wins ties. A green band marks the start gate, a
   chequered band the finish line.
-- **Follow**: about 200 m ahead of the player, **course-up**: the race line
+- **Follow**: about 200 m ahead of the player (since M8: 150-340 m,
+  with speed), **course-up**: the race line
   ahead of the player points up the screen (the direction from 30 m behind
   to 80 m ahead along the nearest line), smoothed over 0.35 s; the
   player's arrow shows where they actually face. Heading-up was tried first
@@ -186,7 +187,10 @@ when places change.
   lines away from the race line (shortcuts, alternative streets) are drawn
   thinner and muted. Riders are discs in their character's colour with the
   place number; the leader gets a gold rim, the player a white ring, a
-  bigger disc and a heading arrow. Text uses the 5x7 pixel font.
+  bigger disc and a heading arrow. Text uses the 5x7 pixel font. Since
+  M8 (`docs/m8-map-polish.md`) the markers show the riders' faces (read
+  from the disc) with a place tag, text uses a smooth distance-field font,
+  side routes are thinned out and the follow view zooms with speed.
 - **Pixel** (DS-like): the same drawing on a CPU canvas a fifth of the
   screen (248x216 for 1240x1080), hard edges, whole-pixel lines, text at
   whole multiples of the font, a dithered backdrop and a limited palette;

@@ -33,6 +33,11 @@ pub mod kind {
     pub const CROSS: f32 = 1.0;
     pub const TRIANGLE: f32 = 2.0;
     pub const GLYPH: f32 = 3.0;
+    /// A glyph of the race map's smooth font (`map::font`): `a` its atlas
+    /// cell, `b` extra weight (atlas pixels).
+    pub const SDF_GLYPH: f32 = 4.0;
+    /// An atlas image (`map::atlas`, a portrait) in a disc: `a` its cell.
+    pub const IMAGE: f32 = 5.0;
 }
 
 impl Quad {
