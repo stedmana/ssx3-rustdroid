@@ -53,8 +53,8 @@ pub const STACK: usize = 64 << 20;
 const VK_STARTED_SECS: u64 = 5;
 
 /// How long the engine waits before boot for the display to switch to a
-/// frame rate above 60 (the window usually appears within 0.1 s and the mode
-/// follows it); after that the game runs at 60.
+/// frame rate above 60 (on the AYN Thor the mode switches about 0.5 s after
+/// start); after that the game runs at 60.
 const DISPLAY_SWITCH_WAIT: Duration = Duration::from_millis(2500);
 
 /// What the session pump tells the engine thread.
