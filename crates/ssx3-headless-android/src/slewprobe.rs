@@ -9,6 +9,9 @@
 //!   value; one that is not is a state setting a 60 Hz constant. Printed at
 //!   the end: per parameter, every rate seen and on how many frames.
 //! - Each rider's finish timer (`+0x470`, set on crossing the line), once.
+//! - How long each rider stays in each main state (`Rider_GetMainState`:
+//!   `*(*(rider + 0x77c) + 0xde0)`), in seconds of game time: per state,
+//!   the number of visits and their mean, median and longest duration.
 
 use std::collections::BTreeMap;
 
@@ -23,6 +26,11 @@ pub struct Probe {
     /// (human, param, rate bits) -> frames.
     rates: BTreeMap<(bool, u32, u32), u64>,
     finished: BTreeMap<u32, f32>,
+    /// Rider -> (main state, the frame it started).
+    state: BTreeMap<u32, (u32, u64)>,
+    /// Main state -> durations (frames) of the finished visits.
+    visits: BTreeMap<u32, Vec<u64>>,
+    hz: f64,
 }
 
 impl Probe {
@@ -31,6 +39,12 @@ impl Probe {
         (on == "1").then(|| Self {
             rates: BTreeMap::new(),
             finished: BTreeMap::new(),
+            state: BTreeMap::new(),
+            visits: BTreeMap::new(),
+            hz: std::env::var("SSX3_TICK_HZ")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(60.0),
         })
     }
 
@@ -59,6 +73,17 @@ impl Probe {
                     *self.rates.entry((human, p, bits)).or_default() += 1;
                 }
             }
+            if let Some(st) = ram.ptr(r + 0x77c).and_then(|m| ram.u32(m + 0xde0)) {
+                match self.state.get(&r) {
+                    Some(&(s0, _)) if s0 == st => {}
+                    prev => {
+                        if let Some(&(s0, f0)) = prev {
+                            self.visits.entry(s0).or_default().push(f - f0);
+                        }
+                        self.state.insert(r, (st, f));
+                    }
+                }
+            }
             let t = ram.f32(r + 0x470).unwrap_or(-1.0);
             if t >= 0.0 && !self.finished.contains_key(&r) {
                 self.finished.insert(r, t);
@@ -71,6 +96,18 @@ impl Probe {
     }
 
     pub fn report(&self) {
+        for (st, v) in &self.visits {
+            let mut v = v.clone();
+            v.sort_unstable();
+            let secs = |n: u64| n as f64 / self.hz;
+            eprintln!(
+                "[slewprobe] main state {st}: {} visits, mean {:.2} s, median {:.2} s, max {:.2} s",
+                v.len(),
+                secs(v.iter().sum::<u64>()) / v.len() as f64,
+                secs(v[v.len() / 2]),
+                secs(*v.last().unwrap())
+            );
+        }
         for (&(human, p, bits), &n) in &self.rates {
             eprintln!(
                 "[slewprobe] {} param {p:2} rate {:12.6} ({bits:#010x}) on {n} frames",
