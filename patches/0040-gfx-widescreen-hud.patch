@@ -1,0 +1,750 @@
+diff --git a/crates/ssx3-engine/src/lib.rs b/crates/ssx3-engine/src/lib.rs
+index b8169bd..38adf8a 100644
+--- a/crates/ssx3-engine/src/lib.rs
++++ b/crates/ssx3-engine/src/lib.rs
+@@ -200,6 +200,7 @@ const GFX_KEYS: &[&str] = &[
+     "SSX3_SHADOWS",
+     "SSX3_BLOOM",
+     "SSX3_SNOW",
++    "SSX3_HUD",
+ ];
+ 
+ impl Engine {
+diff --git a/crates/ssx3-engine/src/render.rs b/crates/ssx3-engine/src/render.rs
+index 087e4b3..53f33f9 100644
+--- a/crates/ssx3-engine/src/render.rs
++++ b/crates/ssx3-engine/src/render.rs
+@@ -270,7 +270,8 @@ pub fn aspect_box(s: &dyn Settings) -> Option<f32> {
+ 
+ /// The modern graphics options from the settings:
+ /// `SSX3_AA`, `SSX3_LOD_BIAS`, `SSX3_AO`, `SSX3_SHADOWS`, `SSX3_BLOOM`,
+-/// `SSX3_SNOW`. Unset: the original look.
++/// `SSX3_SNOW`, and the HUD's placing on a wide output (`SSX3_HUD`).
++/// Unset: the original look (and the wide HUD).
+ pub fn gfx_options(s: &dyn Settings) -> ssx3_gfx::Options {
+     let get = |k: &str| s.get(k);
+     let on = |k: &str| get(k).is_some_and(|v| v != "0");
+@@ -290,6 +291,7 @@ pub fn gfx_options(s: &dyn Settings) -> ssx3_gfx::Options {
+             _ => ssx3_gfx::Bloom::Original,
+         },
+         snow: on("SSX3_SNOW"),
++        hud: ssx3_gfx::Hud::parse(get("SSX3_HUD").as_deref()),
+     }
+ }
+ 
+diff --git a/crates/ssx3-gfx/src/bin/gfx_replay.rs b/crates/ssx3-gfx/src/bin/gfx_replay.rs
+index 8d66d88..45d95a1 100644
+--- a/crates/ssx3-gfx/src/bin/gfx_replay.rs
++++ b/crates/ssx3-gfx/src/bin/gfx_replay.rs
+@@ -55,6 +55,11 @@ fn main() {
+     }) {
+         r.set_output_size(Some((w, h)));
+     }
++    // SSX3_HUD=4:3|wide: the HUD's placing on a wide output.
++    r.set_options(ssx3_gfx::Options {
++        hud: ssx3_gfx::Hud::parse(ssx3_core::config::var("SSX3_HUD").as_deref()),
++        ..Default::default()
++    });
+     if let Some(n) = ssx3_core::config::var("SSX3_RENDER_SCALE").and_then(|v| v.parse::<u32>().ok())
+     {
+         r.set_scale(n);
+diff --git a/crates/ssx3-gfx/src/gs.rs b/crates/ssx3-gfx/src/gs.rs
+index 2df53b7..6547bec 100644
+--- a/crates/ssx3-gfx/src/gs.rs
++++ b/crates/ssx3-gfx/src/gs.rs
+@@ -324,6 +324,13 @@ pub struct Gs {
+     /// `hud_squeeze` around the frame's centre, main target only).
+     pub hud: bool,
+     pub hud_squeeze: f32,
++    /// `SSX3_HUD=wide`: HUD primitives are drawn unsqueezed and recorded
++    /// per packet ([`Gs::hud_group_end`]); [`Gs::hud_place`] places them
++    /// at the end of the frame (`crate::hud`).
++    pub hud_wide: bool,
++    /// The packet being drawn's HUD group, and the frame's finished ones.
++    hud_group: Option<crate::hud::Group>,
++    hud_groups: Vec<crate::hud::Group>,
+     /// The tag of the batches now coming.
+     pub tag: Tag,
+     /// This frame's terrain camera (ambient occlusion).
+@@ -414,6 +421,100 @@ impl Gs {
+         self.capture = None;
+         self.zalpha = false;
+         self.fog_cluts.clear();
++        self.hud_group = None;
++        self.hud_groups.clear();
++    }
++
++    /// Whether primitives drawn with `st` are HUD to place
++    /// (`SSX3_HUD=wide` on an output wider than 4:3).
++    fn hud_placed(&self, st: &DrawState) -> bool {
++        self.hud && self.hud_wide && self.hud_squeeze != 1.0 && st.target == self.main_fbp
++    }
++
++    /// The HUD packet being drawn ends: its primitives form one group.
++    pub fn hud_group_end(&mut self) {
++        if let Some(g) = self.hud_group.take() {
++            self.hud_groups.push(g);
++        }
++    }
++
++    /// Place the frame's HUD groups (`crate::hud`): each group's CPU
++    /// vertices and GPU calls get its element's anchor.
++    pub fn hud_place(&mut self) {
++        use crate::hud;
++        self.hud_group_end();
++        if self.hud_groups.is_empty() {
++            return;
++        }
++        let groups = std::mem::take(&mut self.hud_groups);
++        let w = self.size.0 as f32;
++        let s = self.hud_squeeze;
++        let boxes: Vec<Option<[f32; 4]>> = groups
++            .iter()
++            .map(|g| g.bbox.filter(|_| !g.unknown))
++            .collect();
++        let anchors = hud::layout(&boxes, w, self.size.1 as f32);
++        if hud::log_on() {
++            eprintln!(
++                "[hud] frame: {} groups, menu {}",
++                groups.len(),
++                hud::is_menu(&boxes, w, self.size.1 as f32)
++            );
++            for (i, (g, a)) in groups.iter().zip(&anchors).enumerate() {
++                let n: u32 = g.verts.iter().map(|r| r.end - r.start).sum();
++                eprintln!(
++                    "[hud] {i:3} {a:?} box {:?} verts {n} calls {}{}",
++                    g.bbox.map(|b| b.map(|v| v.round() as i32)),
++                    g.calls.len(),
++                    if g.unknown { " unknown" } else { "" }
++                );
++            }
++        }
++        // A GPU batch's bounds: the union of its calls' (None if one has
++        // none).
++        let mut bounds: ssx3_core::hash::HashMap<usize, Option<[f32; 4]>> = Default::default();
++        for (g, a) in groups.iter().zip(anchors) {
++            let (k, d) = hud::transform(a, g.bbox, w, s);
++            for r in &g.verts {
++                for v in &mut self.verts[r.start as usize..r.end as usize] {
++                    v.pos[0] = k * v.pos[0] + d;
++                }
++            }
++            for c in &g.calls {
++                // (The shader's x' = k·(x − off) + cx·(1 − k).)
++                let cx = if (1.0 - k).abs() > 1e-6 {
++                    d / (1.0 - k)
++                } else {
++                    0.0
++                };
++                let q = &mut self.gpu.calls
++                    [c.ubase as usize + (gpu_params::TEX - ssx3_render::gpu::GS_PARAMS)];
++                q[2] = k.to_bits();
++                q[3] = cx.to_bits();
++                let b = c.bounds.map(|b| [k * b[0] + d, b[1], k * b[2] + d, b[3]]);
++                bounds
++                    .entry(c.batch)
++                    .and_modify(|u| {
++                        *u = u.zip(b).map(|(u, b)| {
++                            [
++                                u[0].min(b[0]),
++                                u[1].min(b[1]),
++                                u[2].max(b[2]),
++                                u[3].max(b[3]),
++                            ]
++                        })
++                    })
++                    .or_insert(b);
++            }
++        }
++        for (i, b) in bounds {
++            if let Some(g) = self.batches.get_mut(i).and_then(|b| b.gpu.as_mut()) {
++                g.bounds = b;
++            }
++        }
++        // (The vector's room is kept for the next frame.)
++        self.hud_groups = groups;
++        self.hud_groups.clear();
+     }
+ 
+     /// IMAGE data for the transfer in progress.
+@@ -922,6 +1023,7 @@ impl Gs {
+             _ => (1.0, 1.0),
+         };
+         let first = self.verts.len() as u32;
++        let placed = self.hud_placed(&st);
+         for q in vs {
+             let rgba = flat.unwrap_or(q.rgba);
+             let stq = if fst {
+@@ -934,7 +1036,9 @@ impl Gs {
+             } else {
+                 [q.s * ss, q.t * ts, q.q, 0.0]
+             };
+-            let x = if self.hud && self.hud_squeeze != 1.0 && st.target == self.main_fbp {
++            let x = if placed {
++                q.x
++            } else if self.hud && self.hud_squeeze != 1.0 && st.target == self.main_fbp {
+                 let cx = self.size.0 as f32 / 2.0;
+                 cx + (q.x - cx) * self.hud_squeeze
+             } else {
+@@ -953,6 +1057,13 @@ impl Gs {
+             });
+         }
+         let n = vs.len() as u32;
++        if placed {
++            let g = self.hud_group.get_or_insert_with(Default::default);
++            g.add_verts(first..first + n);
++            for q in vs {
++                g.add_box([q.x, q.y, q.x, q.y]);
++            }
++        }
+         match self.batches.last_mut() {
+             Some(b)
+                 if b.gpu.is_none()
+@@ -1108,7 +1219,11 @@ impl Gs {
+             ),
+             _ => (1.0, 1.0),
+         };
+-        let (squeeze, cx) = if self.hud && self.hud_squeeze != 1.0 && st.target == self.main_fbp {
++        let placed = self.hud_placed(&st);
++        let (squeeze, cx) = if placed {
++            // (Placed with its group at the end of the frame.)
++            (1.0, 0.0)
++        } else if self.hud && self.hud_squeeze != 1.0 && st.target == self.main_fbp {
+             (self.hud_squeeze, self.size.0 as f32 / 2.0)
+         } else {
+             (1.0, 0.0)
+@@ -1285,6 +1400,18 @@ impl Gs {
+                 gpu: Some(gb),
+             }),
+         }
++        if placed {
++            let g = self.hud_group.get_or_insert_with(Default::default);
++            g.calls.push(crate::hud::Call {
++                batch: self.batches.len() - 1,
++                ubase,
++                bounds: gb.bounds,
++            });
++            match gb.bounds {
++                Some(b) => g.add_box(b),
++                None => g.unknown = true,
++            }
++        }
+     }
+ 
+     fn flat(&self, last: &QVtx) -> Option<[u8; 4]> {
+diff --git a/crates/ssx3-gfx/src/hud.rs b/crates/ssx3-gfx/src/hud.rs
+new file mode 100644
+index 0000000..7cefaa7
+--- /dev/null
++++ b/crates/ssx3-gfx/src/hud.rs
+@@ -0,0 +1,401 @@
++//! The HUD on an output wider than 4:3 (`SSX3_HUD`).
++//!
++//! The game lays its HUD out for a 4:3 screen (layers 9 and up, see
++//! `gs::Tag::hud`). On a wider output the 3D view is widened
++//! (`ssx3_ps2::frame_sink::set_view`) and the HUD is narrowed by
++//! `hud_squeeze` so that its art keeps its shape. `Hud::Box43` (the old
++//! behaviour) puts all of it in a centred 4:3 box. `Hud::Wide` (the
++//! default) places it as a game made for the wide screen would (hor+):
++//!
++//! - each packet of a HUD draw (one strip, one string of glyphs, one GIF
++//!   packet) is a *group*, with its bounding box in the frame's pixels;
++//! - a frame whose first group is a full-screen backdrop is a *menu* (the
++//!   front end, loading screens, the pause menu): its layout is composed
++//!   as a whole, so everything but the backdrops stays centred, as a
++//!   wide-screen game keeps its menus in a centred safe area;
++//! - a group as wide as the frame (a backdrop, a fade, a tint, a letterbox
++//!   bar) *fills* the output: it is stretched, not narrowed;
++//! - a tall backdrop that reaches one side of the frame (a menu's gradient
++//!   or stripes, [`EXTEND_H`], [`EXTEND_W`]) is *extended*: its inner edge
++//!   stays where the centred 4:3 layout puts it, its outer edge goes to
++//!   the output's edge (it still joins the groups it touches below, so a
++//!   menu drawn on it stays together);
++//! - in the other frames (the race HUD, results, the race intro) the
++//!   other groups are joined into *elements* where their boxes touch
++//!   or overlap (a panel and its text, a meter and its marker, a frame's
++//!   pieces), so an element moves as one;
++//! - an element whose box is centred in the left third of the 4:3 frame is
++//!   anchored to the output's left edge, in the right third to its right
++//!   edge, otherwise it stays centred. Its shape is kept (narrowed like
++//!   before), only its offset changes.
++//!
++//! A group whose position is only known on the GPU (the front end's 3D
++//! riders and props drawn on HUD layers) stays centred.
++
++use std::ops::Range;
++
++/// How the HUD is placed on an output wider than 4:3.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Hud {
++    /// Elements anchored to the output's edges (hor+), backdrops filling it.
++    #[default]
++    Wide,
++    /// The whole HUD in a centred 4:3 box.
++    Box43,
++}
++
++impl Hud {
++    /// `SSX3_HUD`: `wide` (or unset), `4:3`.
++    pub fn parse(v: Option<&str>) -> Hud {
++        match v.map(str::trim) {
++            Some("4:3") | Some("43") | Some("box") => Hud::Box43,
++            None | Some("") | Some("wide") => Hud::Wide,
++            Some(v) => {
++                eprintln!("SSX3_HUD={v}: expected wide or 4:3; using wide");
++                Hud::Wide
++            }
++        }
++    }
++}
++
++/// `SSX3_HUD_LOG=1`: each frame's groups and anchors on stderr (debug).
++pub fn log_on() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| ssx3_core::config::var("SSX3_HUD_LOG").is_some_and(|v| v != "0"))
++}
++
++/// Where an element goes.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Anchor {
++    /// Stretched over the whole output (as wide as the frame).
++    Fill,
++    /// A backdrop on the frame's left side, stretched from its right edge
++    /// (where the centred layout puts it) to the output's left edge.
++    ExtendLeft,
++    /// The same on the right side.
++    ExtendRight,
++    Left,
++    Centre,
++    Right,
++}
++
++/// A GPU call of a group: the batch it joined, its uniforms' start in
++/// `GpuFrame::calls` and its bounds (frame pixels, before placing).
++#[derive(Clone, Copy, Debug)]
++pub struct Call {
++    pub batch: usize,
++    pub ubase: u32,
++    pub bounds: Option<[f32; 4]>,
++}
++
++/// What one packet of a HUD draw drew.
++#[derive(Clone, Debug, Default)]
++pub struct Group {
++    /// Its CPU vertices (`Gs::verts`).
++    pub verts: Vec<Range<u32>>,
++    pub calls: Vec<Call>,
++    /// x0, y0, x1, y1 in frame pixels (before placing).
++    pub bbox: Option<[f32; 4]>,
++    /// Part of it is placed on the GPU only (no box).
++    pub unknown: bool,
++}
++
++impl Group {
++    pub fn add_box(&mut self, b: [f32; 4]) {
++        self.bbox = Some(match self.bbox {
++            Some(a) => [
++                a[0].min(b[0]),
++                a[1].min(b[1]),
++                a[2].max(b[2]),
++                a[3].max(b[3]),
++            ],
++            None => b,
++        });
++    }
++
++    pub fn add_verts(&mut self, r: Range<u32>) {
++        match self.verts.last_mut() {
++            Some(l) if l.end == r.start => l.end = r.end,
++            _ => self.verts.push(r),
++        }
++    }
++}
++
++/// A group this close to both edges of the frame (share of its width)
++/// fills the output.
++const FILL_EDGE: f32 = 0.02;
++/// Boxes closer than this (frame pixels) belong to one element.
++const TOUCH: f32 = 1.0;
++/// A backdrop to extend covers at least this share of the frame's height
++/// and of its width (and reaches one side).
++pub const EXTEND_H: f32 = 0.95;
++pub const EXTEND_W: f32 = 0.25;
++
++/// Whether a frame whose groups have these boxes (in drawing order) is a
++/// menu: its first group with a box covers the whole frame.
++pub fn is_menu(boxes: &[Option<[f32; 4]>], w: f32, h: f32) -> bool {
++    boxes.iter().flatten().next().is_some_and(|b| {
++        b[0] <= w * FILL_EDGE
++            && b[2] >= w * (1.0 - FILL_EDGE)
++            && b[1] <= h * FILL_EDGE
++            && b[3] >= h * (1.0 - FILL_EDGE)
++    })
++}
++
++/// The anchor of each group, from their boxes (None: unknown, centred) in
++/// a frame `w`×`h` pixels.
++pub fn layout(boxes: &[Option<[f32; 4]>], w: f32, h: f32) -> Vec<Anchor> {
++    let n = boxes.len();
++    let fill = |b: &[f32; 4]| b[0] <= w * FILL_EDGE && b[2] >= w * (1.0 - FILL_EDGE);
++    // A tall, wide backdrop on one side: which side.
++    let extend = |b: &[f32; 4]| {
++        if b[3] - b[1] < h * EXTEND_H || b[2] - b[0] < w * EXTEND_W || fill(b) {
++            None
++        } else if b[0] <= w * FILL_EDGE {
++            Some(Anchor::ExtendLeft)
++        } else if b[2] >= w * (1.0 - FILL_EDGE) {
++            Some(Anchor::ExtendRight)
++        } else {
++            None
++        }
++    };
++    if is_menu(boxes, w, h) {
++        return boxes
++            .iter()
++            .map(|b| match b {
++                Some(b) if fill(b) => Anchor::Fill,
++                Some(b) => extend(b).unwrap_or(Anchor::Centre),
++                None => Anchor::Centre,
++            })
++            .collect();
++    }
++    // Elements: union-find over the boxes that touch.
++    let mut parent: Vec<usize> = (0..n).collect();
++    fn root(p: &mut [usize], mut i: usize) -> usize {
++        while p[i] != i {
++            p[i] = p[p[i]];
++            i = p[i];
++        }
++        i
++    }
++    let placed: Vec<usize> = (0..n)
++        .filter(|&i| {
++            // (An extended backdrop still joins what it touches: a menu
++            // drawn on it stays one element.)
++            boxes[i].is_some_and(|b| !fill(&b) && b[0] <= b[2] && b[1] <= b[3])
++        })
++        .collect();
++    for (k, &i) in placed.iter().enumerate() {
++        let a = boxes[i].unwrap();
++        for &j in &placed[k + 1..] {
++            let b = boxes[j].unwrap();
++            if a[0] <= b[2] + TOUCH
++                && b[0] <= a[2] + TOUCH
++                && a[1] <= b[3] + TOUCH
++                && b[1] <= a[3] + TOUCH
++            {
++                let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
++                if ri != rj {
++                    parent[rj] = ri;
++                }
++            }
++        }
++    }
++    // Each element's box.
++    let mut ebox: Vec<Option<[f32; 4]>> = vec![None; n];
++    for &i in &placed {
++        let r = root(&mut parent, i);
++        let b = boxes[i].unwrap();
++        ebox[r] = Some(match ebox[r] {
++            Some(a) => [
++                a[0].min(b[0]),
++                a[1].min(b[1]),
++                a[2].max(b[2]),
++                a[3].max(b[3]),
++            ],
++            None => b,
++        });
++    }
++    let mut is_placed = vec![false; n];
++    for &i in &placed {
++        is_placed[i] = true;
++    }
++    (0..n)
++        .map(|i| match boxes[i] {
++            Some(b) if fill(&b) => Anchor::Fill,
++            Some(b) if extend(&b).is_some() => extend(&b).unwrap(),
++            Some(_) if is_placed[i] => {
++                let e = ebox[root(&mut parent, i)].unwrap();
++                let u = (e[0] + e[2]) * 0.5 / w;
++                if u < 1.0 / 3.0 {
++                    Anchor::Left
++                } else if u > 2.0 / 3.0 {
++                    Anchor::Right
++                } else {
++                    Anchor::Centre
++                }
++            }
++            _ => Anchor::Centre,
++        })
++        .collect()
++}
++
++/// The placing `x' = k·x + d` of an anchor in a frame `w` pixels wide whose
++/// HUD is narrowed by `s` (< 1 on a wide output); `b`: the group's box
++/// (the extended anchors).
++pub fn transform(a: Anchor, b: Option<[f32; 4]>, w: f32, s: f32) -> (f32, f32) {
++    // Where the centred 4:3 layout puts x.
++    let centred = |x: f32| s * x + w * 0.5 * (1.0 - s);
++    match (a, b) {
++        // x1 stays put (centred), 0 goes to 0.
++        (Anchor::ExtendLeft, Some(b)) if b[2] > 0.0 => (centred(b[2]) / b[2], 0.0),
++        // x0 stays put (centred), w goes to w.
++        (Anchor::ExtendRight, Some(b)) if b[0] < w => {
++            let k = (w - centred(b[0])) / (w - b[0]);
++            (k, w - k * w)
++        }
++        (Anchor::ExtendLeft | Anchor::ExtendRight, _) => (s, w * 0.5 * (1.0 - s)),
++        (Anchor::Fill, _) => (1.0, 0.0),
++        (Anchor::Left, _) => (s, 0.0),
++        (Anchor::Centre, _) => (s, w * 0.5 * (1.0 - s)),
++        (Anchor::Right, _) => (s, w * (1.0 - s)),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const W: f32 = 512.0;
++    const H: f32 = 448.0;
++
++    #[test]
++    fn parse() {
++        assert_eq!(Hud::parse(None), Hud::Wide);
++        assert_eq!(Hud::parse(Some("")), Hud::Wide);
++        assert_eq!(Hud::parse(Some("wide")), Hud::Wide);
++        assert_eq!(Hud::parse(Some("4:3")), Hud::Box43);
++        assert_eq!(Hud::parse(Some("nonsense")), Hud::Wide);
++    }
++
++    #[test]
++    fn thirds_and_fill() {
++        let a = layout(
++            &[
++                Some([20.0, 20.0, 80.0, 40.0]),    // top left
++                Some([220.0, 20.0, 290.0, 40.0]),  // top centre
++                Some([420.0, 20.0, 490.0, 40.0]),  // top right
++                Some([0.0, 0.0, 512.0, 448.0]),    // backdrop
++                Some([-4.0, 400.0, 516.0, 448.0]), // letterbox bar
++                None,                              // GPU only
++            ],
++            W,
++            H,
++        );
++        use Anchor::*;
++        assert_eq!(a, [Left, Centre, Right, Fill, Fill, Centre]);
++    }
++
++    #[test]
++    fn touching_groups_move_together() {
++        // A panel in the left third and a long text on it reaching past the
++        // third: one element, both left.
++        let a = layout(
++            &[
++                Some([40.0, 300.0, 260.0, 380.0]),
++                Some([60.0, 310.0, 300.0, 330.0]),
++            ],
++            W,
++            H,
++        );
++        assert_eq!(a, [Anchor::Left, Anchor::Left]);
++        // A centred banner in three pieces (caps in the outer thirds).
++        let a = layout(
++            &[
++                Some([100.0, 200.0, 150.0, 240.0]),
++                Some([150.0, 200.0, 362.0, 240.0]),
++                Some([362.0, 200.0, 412.0, 240.0]),
++            ],
++            W,
++            H,
++        );
++        assert_eq!(a, [Anchor::Centre; 3]);
++        // The same pieces apart: each on its own.
++        let a = layout(
++            &[
++                Some([20.0, 200.0, 60.0, 240.0]),
++                Some([450.0, 200.0, 490.0, 240.0]),
++            ],
++            W,
++            H,
++        );
++        assert_eq!(a, [Anchor::Left, Anchor::Right]);
++    }
++
++    #[test]
++    fn menus_stay_centred() {
++        use Anchor::*;
++        let boxes = [
++            Some([0.0, 0.0, 512.0, 448.0]),     // the menu's backdrop
++            Some([289.0, 0.0, 513.0, 448.0]),   // its gradient on the right
++            Some([440.0, 130.0, 454.0, 140.0]), // a value on the right
++            Some([20.0, 20.0, 80.0, 40.0]),     // a title on the left
++            None,                               // a 3D rider
++        ];
++        assert!(is_menu(&boxes, W, H));
++        assert_eq!(
++            layout(&boxes, W, H),
++            [Fill, ExtendRight, Centre, Centre, Centre]
++        );
++        // A fade drawn over the race HUD (last) keeps the HUD's anchors.
++        let boxes = [
++            Some([20.0, 20.0, 80.0, 40.0]),
++            Some([0.0, 0.0, 512.0, 448.0]),
++        ];
++        assert!(!is_menu(&boxes, W, H));
++        assert_eq!(layout(&boxes, W, H), [Left, Fill]);
++    }
++
++    #[test]
++    fn side_backdrops_extend() {
++        let a = layout(
++            &[
++                Some([289.0, 0.0, 513.0, 448.0]),  // a gradient on the right
++                Some([-12.0, -8.0, 200.0, 458.0]), // stripes on the left
++                Some([0.0, 88.0, 18.0, 368.0]),    // a bar at the left edge
++                Some([-51.0, 94.0, 346.0, 501.0]), // art, not full height
++                Some([300.0, 0.0, 512.0, 200.0]),  // not tall: a panel
++            ],
++            W,
++            H,
++        );
++        use Anchor::*;
++        // (The art touches both backdrops: the rest is one element.)
++        assert_eq!(a, [ExtendRight, ExtendLeft, Centre, Centre, Centre]);
++        let s = 0.75;
++        let centred = |x: f32| s * x + W * 0.5 * (1.0 - s);
++        let b = [289.0, 0.0, 512.0, 448.0];
++        let (k, d) = transform(ExtendRight, Some(b), W, s);
++        assert!((k * b[0] + d - centred(b[0])).abs() < 1e-3);
++        assert!((k * W + d - W).abs() < 1e-3);
++        let b = [0.0, 0.0, 200.0, 448.0];
++        let (k, d) = transform(ExtendLeft, Some(b), W, s);
++        assert!((k * b[2] + d - centred(b[2])).abs() < 1e-3);
++        assert_eq!(d, 0.0);
++    }
++
++    #[test]
++    fn transforms_reach_the_edges() {
++        let s = 0.75; // 16:9
++        let at = |a, x: f32| {
++            let (k, d) = transform(a, None, W, s);
++            k * x + d
++        };
++        assert_eq!(at(Anchor::Left, 0.0), 0.0);
++        assert_eq!(at(Anchor::Right, W), W);
++        assert_eq!(at(Anchor::Centre, W / 2.0), W / 2.0);
++        assert_eq!(at(Anchor::Fill, 100.0), 100.0);
++        // The old 4:3 box: centred.
++        assert_eq!(at(Anchor::Centre, 0.0), W * 0.125);
++    }
++}
+diff --git a/crates/ssx3-gfx/src/lib.rs b/crates/ssx3-gfx/src/lib.rs
+index bcdd12b..86b8fca 100644
+--- a/crates/ssx3-gfx/src/lib.rs
++++ b/crates/ssx3-gfx/src/lib.rs
+@@ -31,9 +31,12 @@ mod post;
+ mod shadow;
+ pub mod tex;
+ 
++pub use hud::Hud;
+ pub use options::{Aa, Bloom, Options};
+ pub use shadow::{set_debug_knob, DEBUG_KNOBS};
+ 
++pub mod hud;
++
+ use ssx3_core::hash::HashMap;
+ use std::sync::{Arc, Mutex};
+ 
+@@ -670,9 +673,10 @@ impl Renderer {
+     }
+ 
+     /// Render to `w`×`h` pixels whatever the GS resolution (None: `scale`×
+-    /// the GS's). With an aspect wider than 4:3 the HUD is drawn at 4:3
+-    /// proportions in the centre (the game's 3D view is widened separately,
+-    /// `ssx3_ps2::frame_sink::set_view`).
++    /// the GS's). With an aspect wider than 4:3 the HUD keeps its 4:3
++    /// proportions, placed by `Options::hud` ([`hud`]: at the screen's edges
++    /// or in a centred 4:3 box); the game's 3D view is widened separately,
++    /// `ssx3_ps2::frame_sink::set_view`.
+     pub fn set_output_size(&self, size: Option<(u32, u32)>) {
+         let mut g = self.0.lock().unwrap();
+         g.out_size = size.map(|(w, h)| (w.clamp(64, 8192), h.clamp(64, 8192)));
+@@ -1259,6 +1263,7 @@ impl Inner {
+             display_fbp: self.display_fbp,
+             zscale: self.zscale,
+             hud_squeeze: self.hud_squeeze,
++            hud: self.opts.hud,
+             frame: self.stats.frames,
+         }
+     }
+@@ -3230,6 +3235,8 @@ struct Build {
+     display_fbp: Option<u32>,
+     zscale: f32,
+     hud_squeeze: f32,
++    /// How the HUD is placed on a wide output (`SSX3_HUD`).
++    hud: Hud,
+     /// The frame number (debug switches).
+     frame: u64,
+ }
+@@ -3243,6 +3250,7 @@ impl Build {
+         b.gs.begin((w, h), d.draw_fbp, d.zbp);
+         b.gs.hud = false;
+         b.gs.hud_squeeze = b.hud_squeeze;
++        b.gs.hud_wide = b.hud == Hud::Wide;
+         b.zscale = match d.zpsm {
+             0x30 => 4294967296.0,
+             0x31 => 16777216.0,
+@@ -3455,6 +3463,8 @@ impl Build {
+                     }
+                     _ => {}
+                 }
++                // (Each packet of a HUD draw is one group.)
++                b.gs.hud_group_end();
+             }
+             if !phase2_started {
+                 b.phase1_end = b.gs.batches.len();
+@@ -3469,6 +3479,8 @@ impl Build {
+         while let Some(pk) = p3.pop_front() {
+             path3(&mut b.gs, pk);
+         }
++        // The HUD's groups placed on a wide output (`SSX3_HUD`).
++        b.gs.hud_place();
+         if split > 0 {
+             label(&mut b.gs, "flip-blend".into());
+             b.gs.hud = false;
+diff --git a/crates/ssx3-gfx/src/options.rs b/crates/ssx3-gfx/src/options.rs
+index 844e752..991a14d 100644
+--- a/crates/ssx3-gfx/src/options.rs
++++ b/crates/ssx3-gfx/src/options.rs
+@@ -38,6 +38,8 @@ pub struct Options {
+     pub bloom: Bloom,
+     /// Glints on bright snow.
+     pub snow: bool,
++    /// The HUD on an output wider than 4:3 (`SSX3_HUD`, `crate::hud`).
++    pub hud: crate::Hud,
+ }
+ 
+ impl Default for Options {
+@@ -49,6 +51,7 @@ impl Default for Options {
+             shadows: false,
+             bloom: Bloom::Original,
+             snow: false,
++            hud: crate::Hud::Wide,
+         }
+     }
+ }
+diff --git a/docs/options.md b/docs/options.md
+index 4eaefea..9e50cd4 100644
+--- a/docs/options.md
++++ b/docs/options.md
+@@ -44,7 +44,8 @@ through the native renderer too.
+ | --- | --- |
+ | `SSX3_RENDER=native` | The default, as above. |
+ | `SSX3_RENDER=emu` | The emulated GS only: the exact reference path (RAM-identical to the PS2 model). Needs a build with `--features vu1-microcode` (the VU1 programs and the emulated GS, feature `emu-gs`); the default build has no GS emulation. |
+-| (window size) | The native renderer draws at the window's pixel size and the game's 3D view is widened to the window's aspect (ultrawide included); the HUD keeps its 4:3 shape in the centre. |
++| (window size) | The native renderer draws at the window's pixel size and the game's 3D view is widened to the window's aspect (ultrawide included); the HUD keeps its 4:3 shape and is placed as below (`SSX3_HUD`). |
++| `SSX3_HUD=wide\|4:3` | The HUD and menus on an output wider than 4:3. `wide` (the default): laid out like a wide-screen game's: the race HUD's elements go to the screen's edges (hor+: what sits in the left third of the 4:3 frame goes to the left edge, the right third to the right edge, the rest stays centred), menus, loading and pause screens stay centred with their backdrops filling the screen, full-screen fades and tints fill it; each element keeps its shape. `4:3`: all of it in a centred 4:3 box (as before). Renderer only, the game's RAM is the same; `SSX3_HUD_LOG=1` prints each frame's HUD groups and their anchors. See `crates/ssx3-gfx/src/hud.rs`. |
+ | `SSX3_RENDER_SIZE=2560x1080` | A fixed output size instead (any size and aspect; headless too). |
+ | `SSX3_FOV=1.2` | Field of view relative to the game's (here 20% wider). |
+ | `SSX3_ANISO=16` | Anisotropic filtering, 1 (off) to 16 (default), for textures with mipmaps (texture-pack replacements). |

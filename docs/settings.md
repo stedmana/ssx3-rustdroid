@@ -50,6 +50,7 @@ file. The settings screen offers these:
 | `SSX3_PAD2` | Second player | unset = off, `1` | Pad 2 (a second controller). |
 | `SSX3_RESOLUTION` | Render resolution | unset = 100, `50`, `75`, `150`, `200` | Percent of the surface's pixels (engine clamps 25..200). |
 | `SSX3_ASPECT` | Aspect ratio | unset = fill (widescreen), `16:9`, `4:3` | |
+| `SSX3_HUD` | HUD layout | unset = `wide`, `4:3` | On a screen wider than 4:3: `wide` puts the race HUD's elements at the screen's edges and lets menu backgrounds, fades and tints fill the screen (menus stay centred, nothing is stretched); `4:3` keeps the HUD and menus in a centred 4:3 box, as before. Renderer only (patch 0040, [m8-widescreen.md](m8-widescreen.md)). |
 | `SSX3_FOV` | Field of view | unset = 1.0, `0.9`..`1.5` | |
 | `SSX3_ANISO` | Anisotropic filtering | unset = 16, `1`, `2`, `4`, `8` | Only affects texture-pack replacements (mipmapped). |
 | `SSX3_AA` | Anti-aliasing | unset = off, `fxaa` | Modern graphics: off by default on mobile. |
