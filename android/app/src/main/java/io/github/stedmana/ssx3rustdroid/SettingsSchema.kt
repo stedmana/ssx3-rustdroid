@@ -1,0 +1,183 @@
+package io.github.stedmana.ssx3rustdroid
+
+import android.content.Context
+
+/**
+ * The options the in-game panel offers: the engine's `SSX3_*` keys
+ * (`ssx3/docs/options.md`) and the front end's own (`RUSTDROID_*`), grouped
+ * into pages and tabs. Each is one line in `settings.cfg` ([SettingsFile]);
+ * the first choice whose value is "" is the default (choosing it removes the
+ * key). Every key is described in `docs/settings.md`.
+ */
+object SettingsSchema {
+    sealed interface Row {
+        val key: String
+        val label: String
+        val help: String
+    }
+
+    data class Choice(
+        override val key: String,
+        override val label: String,
+        override val help: String,
+        val choices: List<Pair<String, String>>,
+    ) : Row
+
+    data class Group(val title: String?, val note: String?, val rows: List<Row>)
+
+    /** Written by the GPU driver page (the Mesa options of a custom driver). */
+    const val DRIVER_ENV_KEY = "RUSTDROID_VK_DRIVER_ENV"
+
+    val display: List<Group> = listOf(
+        Group(
+            null, null,
+            listOf(
+                Choice(
+                    "RUSTDROID_FRAME_RATE", "Frame rate",
+                    "120 fps is experimental: it needs a fast phone and a 120 Hz screen, and some effects still run at " +
+                        "60 Hz timing (docs/m8-120fps.md). Falls back to 60 when the screen stays at 60 Hz.",
+                    listOf("" to "60 fps", "120" to "120 fps"),
+                ),
+                Choice(
+                    "SSX3_RESOLUTION", "Render resolution",
+                    "The share of the screen's pixels the game is drawn at, scaled up to fill it. Lower is faster.",
+                    listOf("" to "100%", "50" to "50%", "75" to "75%", "150" to "150%", "200" to "200%"),
+                ),
+                Choice(
+                    "SSX3_ASPECT", "Aspect ratio",
+                    "Fill widens the 3D view to the screen. 16:9 and 4:3 keep that shape with bars.",
+                    listOf("" to "Fill", "16:9" to "16:9", "4:3" to "4:3"),
+                ),
+                Choice(
+                    "SSX3_HUD", "HUD layout",
+                    "Widescreen puts the race HUD at the screen's edges and fills menu backgrounds. 4:3 keeps them in a centred box.",
+                    listOf("" to "Widescreen", "4:3" to "4:3"),
+                ),
+                Choice(
+                    "SSX3_FOV", "Field of view", "Relative to the game's.",
+                    listOf(
+                        "" to "Standard", "0.9" to "-10%", "1.1" to "+10%", "1.2" to "+20%",
+                        "1.3" to "+30%", "1.4" to "+40%", "1.5" to "+50%",
+                    ),
+                ),
+                Choice(
+                    "SSX3_ANISO", "Anisotropic filtering",
+                    "Sharper textures at a glancing angle (for texture-pack replacements, which have mipmaps).",
+                    listOf("" to "16x", "1" to "Off", "2" to "2x", "4" to "4x", "8" to "8x"),
+                ),
+                Choice(
+                    "RUSTDROID_MATCH_REFRESH", "Match the screen to the frame rate",
+                    "Ask the screen for 60 Hz or 120 Hz (Android 11+, screens that support it).",
+                    listOf("" to "On", "0" to "Off"),
+                ),
+                Choice(
+                    "RUSTDROID_FPS", "Show FPS",
+                    "Frame rate, 1% low and frame time, with a small graph. On a second screen (AYN Thor) it can go there.",
+                    listOf(
+                        "" to "Off", "top-left" to "Top left", "top-right" to "Top right",
+                        "bottom-left" to "Bottom left", "bottom-right" to "Bottom right", "companion" to "Second screen",
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    val modern: List<Group> = listOf(
+        Group(
+            null, "Off by default: they cost GPU time on a phone.",
+            listOf(
+                Choice("SSX3_AA", "Anti-aliasing", "FXAA on the final image.", listOf("" to "Off", "fxaa" to "FXAA")),
+                Choice("SSX3_AO", "Ambient occlusion", "Contact shadows from the depth buffer.", listOf("" to "Off", "1" to "On")),
+                Choice(
+                    "SSX3_BLOOM", "Bloom", "The glow around bright areas.",
+                    listOf("" to "Original", "modern" to "Modern", "off" to "Off"),
+                ),
+                Choice("SSX3_SNOW", "Snow sparkle", "Glints on the snow.", listOf("" to "Off", "1" to "On")),
+                Choice(
+                    "SSX3_SHADOWS", "Real-time lighting",
+                    "Experimental: a sun with shadows instead of the baked lighting. Expensive.",
+                    listOf("" to "Off", "1" to "On"),
+                ),
+                Choice(
+                    "SSX3_LOD_BIAS", "Texture sharpness", "Mipmap bias for texture-pack replacements.",
+                    listOf("" to "Standard", "0.5" to "Soft", "-0.5" to "Sharp", "-1" to "Sharper"),
+                ),
+            ),
+        ),
+    )
+
+    val game: List<Group> = listOf(
+        Group(
+            null, null,
+            listOf(
+                Choice(
+                    "SSX3_CATCHUP", "Keep speed when slow",
+                    "When the phone cannot keep up, run extra updates so game time and sound stay real-time.",
+                    listOf("" to "On", "0" to "Off"),
+                ),
+                Choice("SSX3_SKIP_MOVIES", "Intro movies", "The EA, THX and intro movies at start.", listOf("" to "Skip", "0" to "Play")),
+                Choice(
+                    "SSX3_PAD2", "Second player",
+                    "Plug in pad 2 (a second controller drives it, for Multi Play).",
+                    listOf("" to "Off", "1" to "On"),
+                ),
+            ),
+        ),
+    )
+
+    val controls: List<Group> = listOf(
+        Group(
+            "Touch controls", "Shown over the game when no controller is in use.",
+            listOf(
+                Choice(
+                    "RUSTDROID_TOUCH", "Touch controls", "",
+                    listOf("" to "Auto", "on" to "Always", "off" to "Off"),
+                ),
+                Choice(
+                    "RUSTDROID_TOUCH_OPACITY", "Opacity", "",
+                    listOf("" to "50%", "30" to "30%", "40" to "40%", "60" to "60%", "80" to "80%", "100" to "100%"),
+                ),
+                Choice(
+                    "RUSTDROID_TOUCH_SCALE", "Size", "",
+                    listOf("" to "100%", "75" to "75%", "125" to "125%", "150" to "150%"),
+                ),
+            ),
+        ),
+        Group(
+            "Second screen (AYN Thor)", "The touch pad moves to the bottom screen; during races it shows the live map.",
+            listOf(
+                Choice(
+                    "RUSTDROID_DUAL_SCREEN", "Use a second screen", "",
+                    listOf("" to "Auto", "off" to "Off"),
+                ),
+                Choice(
+                    "RUSTDROID_COMPANION", "In races", "The live race map, or always the touch pad.",
+                    listOf("" to "Race map", "pad" to "Touch pad"),
+                ),
+                Choice("RUSTDROID_MAP_VIEW", "Map view", "", listOf("" to "Whole course", "follow" to "Follow me")),
+                Choice("RUSTDROID_MAP_STYLE", "Map style", "", listOf("" to "Smooth", "pixel" to "Pixel art")),
+            ),
+        ),
+    )
+
+    /** Every key the panel's pages own (for "Reset"). */
+    fun allKeys(): List<String> =
+        (display + modern + game + controls).flatMap { it.rows }.map { it.key } + DRIVER_ENV_KEY
+
+    /**
+     * The old "Game rate" row wrote `SSX3_TICK_HZ`; the frame rate row
+     * (`RUSTDROID_FRAME_RATE`) now sets it, with the display. Move a value the
+     * old row wrote, so the two cannot disagree.
+     */
+    fun migrate(context: Context) {
+        val v = SettingsFile.read(context)
+        val tick = v["SSX3_TICK_HZ"] ?: return
+        if (v.containsKey("RUSTDROID_FRAME_RATE") || tick !in setOf("", "60", "120")) return
+        runCatching {
+            SettingsFile.write(
+                context,
+                mapOf("RUSTDROID_FRAME_RATE" to tick.takeIf { it == "120" }, "SSX3_TICK_HZ" to null),
+            )
+        }
+    }
+}

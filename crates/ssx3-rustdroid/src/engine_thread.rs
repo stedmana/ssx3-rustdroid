@@ -412,14 +412,15 @@ impl Runner {
 
     /// There is a surface and the Activity is in the foreground.
     fn showing(&self) -> bool {
-        self.resumed && self.presenter.is_some()
+        self.resumed && self.presenter.is_some() && !crate::bridge::paused()
     }
 
     /// Take the messages: wait for one first if nothing is showing. False
     /// when the session side is gone for good.
     fn take_messages(&mut self, frame: u64) -> bool {
         if !self.showing() {
-            match self.rx.recv_timeout(Duration::from_millis(250)) {
+            // Short: the menu panel (`bridge::paused`) resumes the game with no message.
+            match self.rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(m) => self.handle(m, frame),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return false,

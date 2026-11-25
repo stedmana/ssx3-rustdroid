@@ -4,7 +4,7 @@ The game reads its options from one file, `settings.cfg`, in the app's
 internal files folder (the save root):
 `/data/user/0/io.github.stedmana.ssx3rustdroid/files/settings.cfg`.
 
-- **Who writes it:** the launcher's settings screen (`SettingsActivity.kt`,
+- **Who writes it:** the in-game menu's settings pages (`SettingsSchema.kt`, `PanelPages.kt`,
   through `SettingsFile.kt`) as soon as a value changes. A hand edit works too
   and is kept: `adb shell run-as io.github.stedmana.ssx3rustdroid vi files/settings.cfg`
   (or `cat`/`sed`).
@@ -40,7 +40,7 @@ SSX3_AO=
 ## Engine keys (`SSX3_*`)
 
 Every key of [`ssx3/docs/options.md`](../ssx3/docs/options.md) works in the
-file. The settings screen offers these:
+file. The in-game menu offers these:
 
 | Key | Screen | Values (default first) | Notes |
 | --- | --- | --- | --- |

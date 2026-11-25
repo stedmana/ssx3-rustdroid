@@ -8,6 +8,7 @@
 //! | --- | --- | --- |
 //! | `setDiscFd(fd)` | `SsxActivity.onCreate`, before the native code starts | the picked disc image ([`take_disc`]): the engine reads it in place ([`crate::iso_source`]) |
 //! | `setAudioFocus(has)` | `SsxActivity`'s `AudioManager` focus listener | [`audio_focus`]: `Engine::audio_suspend` / `audio_resume` |
+//! | `setPaused(paused)` | `SsxActivity`'s menu panel opening and closing | [`paused`]: the engine thread stops running and showing the game, as in the background |
 //! | `setDisplayHz(hz)` | `SsxActivity`'s display listener (the mode actually in use) | [`take_display_hz`]: `Engine::set_display_hz` |
 //! | `setDisplayMaxHz(hz)` | `SsxActivity.onCreate`, before the native code starts (the fastest mode the app can get) | [`display_max_hz`]: the frame rate's fallback ([`crate::settings::frame_rate`]) |
 //! | `frameRate()` | `SsxActivity`, a few seconds after start | the frame rate decided before boot ([`set_frame_rate`]; 0 until then) |
@@ -38,6 +39,24 @@ pub fn take_disc() -> Option<SharedImage> {
     let mut d = DISC.lock().unwrap_or_else(|e| e.into_inner());
     DISC_TAKEN.store(true, Ordering::SeqCst);
     d.take()
+}
+
+/// The in-game menu panel is open: the game is paused (`NativeBridge.setPaused`).
+static PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the menu panel has the game paused.
+pub fn paused() -> bool {
+    PAUSED.load(Ordering::Relaxed)
+}
+
+/// `NativeBridge.setPaused(paused)`.
+#[no_mangle]
+pub extern "system" fn Java_io_github_stedmana_ssx3rustdroid_NativeBridge_setPaused<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    paused: jboolean,
+) {
+    PAUSED.store(paused, Ordering::Relaxed);
 }
 
 /// Audio focus: 0 never told (counts as held), 1 held, 2 lost.

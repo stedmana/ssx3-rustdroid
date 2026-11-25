@@ -22,6 +22,9 @@ object NativeBridge {
      */
     @JvmStatic external fun setDiscFd(fd: Int): Boolean
 
+    /** The in-game menu panel is open: the game stops running and showing (like the background) until it closes. */
+    @JvmStatic external fun setPaused(paused: Boolean)
+
     /** Whether the game holds the audio focus (false: its sound is suspended). */
     @JvmStatic external fun setAudioFocus(has: Boolean)
 

@@ -15,4 +15,24 @@
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowDisablePreview">true</item>
     </style>
+
+    <!-- The in-game panel's window: transparent, full screen, no dim of its own (the panel draws its scrim). -->
+    <style name="Theme.Panel" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+
+    <!-- Confirmation and picker dialogs: dark to match the panel and launcher. -->
+    <style name="Theme.Alert" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">#FF18232E</item>
+        <item name="android:colorAccent">#FF4FC3F7</item>
+        <item name="android:textColorPrimary">#FFE8EEF2</item>
+        <item name="android:textColorSecondary">#FFA9B7C2</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+    </style>
 </resources>

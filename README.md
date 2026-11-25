@@ -5,7 +5,7 @@
 Rust port of SSX 3 (PlayStation 2). No emulator: the game's code was
 statically recompiled to Rust and runs as a library (`ssx3-engine`), with a
 native renderer and native sound. This repository adds the Android shell
-around it: a Rust `NativeActivity` library and a small Kotlin launcher.
+around it: a Rust `NativeActivity` library and a small Kotlin front end (setup screen and in-game menu).
 
 - **Widescreen** through the game's own projection, any resolution, adjustable
   field of view, optional modern graphics (FXAA, ambient occlusion, bloom).
@@ -16,12 +16,12 @@ around it: a Rust `NativeActivity` library and a small Kotlin launcher.
   game keeps the whole top screen; during races the bottom screen shows a
   **live race map** (the course, every rider, the standings).
 - **HD texture packs**: packs made for PCSX2 (for example Bl4ckH4nd's HD pack)
-  work as they are, imported and ordered on the launcher's Texture packs screen.
+  work as they are, imported and ordered in the in-game menu.
 - **Optional GPU drivers**: on Adreno, Mesa Turnip can replace the phone's
   Vulkan driver; driver packages are downloaded only when you ask for them.
 - **Disc import**: pick your disc image in the app; it is checked (SSX 3 USA,
   `SLUS-20772`) and played in place or copied into app storage.
-- Saves on the PS2 memory card, with export and import; a settings screen;
+- Saves on the PS2 memory card, with export and import; an in-game menu with all settings;
   60 or 120 Hz game rate with display-rate matching.
 
 > **Legal.** SSX 3 is © Electronic Arts; "SSX" is an EA trademark. This project
@@ -129,22 +129,42 @@ since the recompiler may have changed (it needs `--iso` or `SSX3_ISO` for that).
 
 1. Open **SSX 3 Rustdroid** and tap **Choose disc image…**. Pick your
    `SSX 3 (USA).iso` (in Downloads, on an SD card, anywhere the system file
-   picker reaches). The app checks it: a wrong region, a bad dump or a
-   non-ISO file is refused with the reason.
-2. The image is read in place. If the picker gives a source that cannot seek
-   (some cloud providers), or you want it independent of the original file,
-   use **Copy into app storage** (needs about 3.3 GB free).
-3. Tap **Play**. The first start compiles the GPU pipelines; later starts reuse
-   them.
+   picker reaches). The app checks it, and says what it is doing: a wrong
+   region, a bad dump or a non-ISO file is refused with the reason.
+2. A verified disc waits for you on a **Start** screen. The image is read in
+   place by default; if the picker gives a source that cannot seek (some cloud
+   providers), or you want it independent of the original file, choose **Copy
+   into the app** (needs about 3.3 GB free).
+3. Tap **Start**. The first start compiles the GPU pipelines; later starts
+   reuse them.
+
+From then on, opening the app **boots straight into the game**: the setup
+screen only comes back if the disc is missing or its access was lost, or when
+you ask for it (menu → Disc → Change disc image).
 
 Alternatively, `scripts/build-apk.sh --push-iso` (or
 [`scripts/push-iso.sh`](scripts/push-iso.sh)) copies the image over adb to
 `/sdcard/Android/data/io.github.stedmana.ssx3rustdroid/files/SSX 3 (USA).iso`,
 where the app finds it without a pick.
 
-Back sends the game to the background, paused; remove it from Recents to quit.
-Saves are written to the virtual memory card as on the PS2; the launcher's
-**Export saves…** / **Import saves…** copy the card in and out.
+## The in-game menu
+
+Swipe in from the **left edge** (or tap the thin handle there), press **Back**,
+or press the controller's **Guide** button: a panel slides in over the game,
+and **the game pauses** while it is open. Everything that is not playing is in
+it, one level deep (touch, controller d-pad/A/B and keyboard all work; Start or
+Back to game closes it):
+
+- **Graphics and display**, **Game**, **Controls and screens**: the settings.
+  Changes are saved at once and apply when the game starts; a **Restart game**
+  button appears in the panel when something is waiting for that.
+- **GPU driver**: pick the system or a Turnip driver, download or import one.
+- **Texture packs**, **Saves** (export or import the memory card), **Disc**
+  (change the image), **About and credits**, **Quit game**.
+
+Home puts the game in the background, paused; remove it from Recents to quit,
+or use **Quit game**. Saves are written to the virtual memory card as on the
+PS2. More in [docs/ui.md](docs/ui.md).
 
 ## Controls
 
@@ -161,8 +181,8 @@ and [docs/dual-screen.md](docs/dual-screen.md).
 
 ## Settings
 
-The launcher's **Settings** screen writes `settings.cfg`, which the game reads
-when it starts (so changes apply at the next start): game rate (60/120 Hz),
+The in-game menu's settings pages write `settings.cfg`, which the game reads
+when it starts (so changes apply at the next start): frame rate (60/120 fps),
 render resolution, aspect ratio, field of view, anti-aliasing, ambient
 occlusion, bloom, snow sparkle, experimental real-time lighting, texture packs,
 intro movies, a second player, touch-control options, an FPS counter (frame
@@ -173,7 +193,7 @@ map. Every ssx3-decomp option
 
 ## Texture packs
 
-The launcher's **Texture packs** screen imports HD texture packs (a zip or a
+The menu's **Texture packs** page imports HD texture packs (a zip or a
 folder), orders them (the first wins where two replace the same texture),
 switches each on or off and deletes them; it can also dump the game's
 textures for pack makers. Packs made for PCSX2 (`textures/SLUS-20772/…`,
@@ -188,17 +208,17 @@ races: the whole course or a view following you, every rider's position and
 the standings, in a smooth or a pixel-art style (buttons on the map switch
 them, and one switches to the touch pad; menus always get the pad). The map
 only reads the game's memory, so the game runs exactly as without it.
-Settings: *Race map* on the Settings screen. Details:
+Settings: *Controls and screens* in the menu. Details:
 [docs/m7-live-map.md](docs/m7-live-map.md).
 
 ## GPU drivers (optional)
 
 On Adreno GPUs the game can run on Mesa **Turnip** instead of the phone's own
-Vulkan driver: the launcher's **GPU driver** screen downloads driver packages
+Vulkan driver: the menu's **GPU driver** page downloads driver packages
 (adrenotools zips) from the GitHub releases of several Turnip projects, or
 imports one from a file, and chooses which one the game uses. If the game
 does not start with a driver, the next start is back on the system driver
-and the launcher says why. Nothing changes unless you choose a driver: the
+and the app says why at the next start. Nothing changes unless you choose a driver: the
 system driver is the default. The app's INTERNET permission is used for these
 downloads only, and only when you open the download list or start a
 download; the game itself never uses the network. (Building without it:
@@ -236,7 +256,7 @@ download; the game itself never uses the network. (Building without it:
 | --- | --- |
 | M0–M1: desktop baseline; headless run on Android, EE RAM byte-identical to the desktop after a scripted race | done |
 | M2–M3: the app (NativeActivity, Vulkan presenter, lifecycle), controllers, touch controls, AYN Thor dual screen | done |
-| M4: disc import, AAudio sound with reconnect, settings screen, display-rate matching, save export/import | done |
+| M4: disc import, AAudio sound with reconnect, settings, display-rate matching, save export/import | done |
 | M5: performance and devices: the Adreno 740 fix is in; races run at 27–60 fps on the Thor, steady 60 is the current work | in progress |
 | M6: one-command build, release signing, CI, docs, upstream proposals | in progress |
 | M7: the terrain's GPU path fixed (60 fps in races on the Thor, less CPU) and mimalloc; optional Mesa Turnip drivers; HD texture packs (PCSX2 format); the live race map | done |
@@ -254,7 +274,7 @@ records are in [docs/](docs/PLAN.md).
 | `crates/ssx3-rustdroid/` | the app's native library (`libssx3_rustdroid.so`): `android_main`, the engine thread, the Vulkan presenter, input and touch controls, the race map, AAudio, the disc check and reader, custom Vulkan drivers, settings |
 | `crates/ssx3-racemap/` | the race map's data: riders and the course's paths, read from the game's memory |
 | `crates/ssx3-headless-android/` | a headless runner for adb (scripted race, RAM dump), used to check the port against the desktop |
-| `android/` | the Gradle project: the launcher, settings, disc import, save transfer, GPU drivers, texture packs (Kotlin), the `NativeActivity` subclass, the second-screen `Presentation` |
+| `android/` | the Gradle project: the setup screen, the in-game side panel and its pages (settings, GPU drivers, texture packs, saves), disc import (Kotlin), the `NativeActivity` subclass, the second-screen `Presentation` |
 | `patches/` | changes to ssx3-decomp this app needs that are not upstream yet ([README](patches/README.md)) |
 | `third_party/libadrenotools/` | [libadrenotools](https://github.com/bylaws/libadrenotools) (BSD-2) as a git submodule: loads a custom Vulkan driver (`scripts/build-adrenotools.sh`) |
 | `scripts/` | `build-apk.sh` (everything), `build-native.sh`, `apply-patches.sh`, `install-run.sh` (debug build, install, log), `push-iso.sh`, the headless-runner scripts |
@@ -267,18 +287,41 @@ host tests (input mapping, touch layouts, the disc check, settings).
 
 ## Credits
 
-- [**ssx3-decomp**](https://github.com/andersfischernielsen/ssx3-decomp) by
-  Anders Fischer-Nielsen: the game itself, as a Rust library with a
-  front-end API made for ports like this one.
-- References: [ssx3-120](https://github.com/brad-richardson/ssx3-120) (a C++
-  PS2Recomp port of SSX 3 with Android builds: device, pacing and Adreno
-  experience), brad-richardson's early `android-app` branch of ssx3-decomp,
-  [ruffle-android](https://github.com/ruffle-rs/ruffle-android) (Rust + wgpu on
-  Android: Gradle, surfaces, AAudio),
-  [android-activity](https://github.com/rust-mobile/android-activity) (the
-  `NativeActivity` glue), [libadrenotools](https://github.com/bylaws/libadrenotools)
-  (custom Vulkan drivers; ARMSX2's driver manager was the model for ours), [ssx3-web](https://github.com/andersfischernielsen/ssx3-web)
-  (the browser front end).
+This app is a thin Android shell. Nearly everything that makes SSX 3 run is
+other people's work, and a very large thank-you goes to them.
+
+### The big one: Anders Fischer-Nielsen and ssx3-decomp
+
+[**ssx3-decomp**](https://github.com/andersfischernielsen/ssx3-decomp) by
+**[Anders Fischer-Nielsen](https://github.com/andersfischernielsen)** is the
+reason any of this exists. It turns SSX 3 into a native Rust library: the
+statically recompiled game, the renderer, the sound, and a front-end API
+clean enough that a port like this one is a few thousand lines instead of a
+lifetime. It is hundreds of commits of patient reverse engineering, done in
+the open and documented as it goes. If you enjoy playing this, go and star
+the repository, read its docs, and say thank you to its author.
+
+### Also built on, and inspired by
+
+- **[Brad Richardson](https://github.com/brad-richardson)**:
+  [ssx3-120](https://github.com/brad-richardson/ssx3-120), a C++ PS2Recomp
+  port of SSX 3 with Android builds (the device, pacing and Adreno experience
+  we leaned on), and his early `android-app` branch of ssx3-decomp.
+- **[ssx3-web](https://github.com/andersfischernielsen/ssx3-web)**: the browser front end.
+- **[ruffle-android](https://github.com/ruffle-rs/ruffle-android)**: Rust + wgpu on Android (Gradle, surfaces, AAudio).
+- **[android-activity](https://github.com/rust-mobile/android-activity)**: the `NativeActivity` glue.
+- **[libadrenotools](https://github.com/bylaws/libadrenotools)** by bylaws:
+  loads custom Vulkan drivers. **ARMSX2**'s driver manager was the model for ours.
+- **Mesa Turnip** and the people who build and publish Android driver packages:
+  StevenMXZ, K11MCH1, nihui, MrPurple666, bmdhacks (armsx2-turnip), Weab-chan
+  and Droid-Deck, whose GitHub releases the GPU driver screen downloads.
+- **PCSX2** and the HD texture pack makers (Bl4ckH4nd's pack, among others):
+  the texture pack format this app imports as it is.
+- **The Bloodborne Android port**: the slide-open side panel that this app's
+  in-game menu is modelled on.
+- **EA Montreal / EA Canada**, for making SSX 3 in the first place.
+
+If we missed you, open an issue and it will be fixed.
 
 ## License
 

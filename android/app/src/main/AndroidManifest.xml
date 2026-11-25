@@ -2,8 +2,8 @@
 <!--
   SSX 3 Rustdroid.
 
-  LauncherActivity (the app's process): where the disc image goes, whether it
-  is there, Play. SsxActivity (the ":game" process): the game, a
+  LauncherActivity (the app's process): first-boot setup (the disc image) and
+  the way in; it starts the game and finishes. SsxActivity (the ":game" process): the game, a
   NativeActivity running libssx3_rustdroid.so. The engine boots once per
   process, so the game has a process of its own: finishing SsxActivity ends
   it, and the next Play is a cold start from the saves.
@@ -59,24 +59,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- The launcher's settings (settings.cfg, read by the game at start). -->
-        <activity
-            android:name=".SettingsActivity"
-            android:exported="false"
-            android:label="@string/settings" />
-
-        <!-- Custom Vulkan drivers (Mesa Turnip): installed, chosen, downloaded. -->
-        <activity
-            android:name=".DriverActivity"
-            android:exported="false"
-            android:label="@string/gpu_driver" />
-
-        <!-- Texture packs: import, order, enable, delete (TexturePacks). -->
-        <activity
-            android:name=".TexturePacksActivity"
-            android:exported="false"
-            android:label="@string/texture_packs" />
 
         <!-- Keeps the app alive while it copies a disc image (DiscCopier). -->
         <service

@@ -1,6 +1,9 @@
 package io.github.stedmana.ssx3rustdroid
 
 import android.app.NativeActivity
+import android.content.Intent
+import android.view.KeyEvent
+import android.widget.Toast
 import android.os.Build
 import android.os.Bundle
 import android.view.SurfaceHolder
@@ -18,17 +21,22 @@ import android.window.OnBackInvokedDispatcher
  * Everything else happens in Rust (`crates/ssx3-rustdroid`): the engine thread,
  * the Vulkan surface, gamepad and keyboard input, the lifecycle. This class only
  * sets up the window (fullscreen and immersive, kept on, drawn under the display
- * cutout) and makes Back send the game to the background instead of ending it:
- * it stays there, paused, until the task is removed from Recents. On a device
- * with a second screen it also puts the touch pad there ([CompanionScreen]).
+ * cutout) and hosts the in-game menu: a [SidePanel] that slides in from the left
+ * (a swipe or tap on the [EdgeHandle], Back, or the pad's Guide button) and
+ * pauses the game while it is open. Home puts the game in the background, paused,
+ * until the task is removed from Recents; the panel's Quit game ends it. On a
+ * device with a second screen it also puts the touch pad there ([CompanionScreen]).
  */
 class SsxActivity : NativeActivity() {
     private var backCallback: OnBackInvokedCallback? = null
     private lateinit var companion: CompanionScreen
     /** Disc in place, audio focus, display rate ([GameHost]). */
     private lateinit var host: GameHost
+    private lateinit var panel: SidePanel
+    private lateinit var handle: EdgeHandle
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        SettingsSchema.migrate(this)
         host = GameHost(this)
         // Before super.onCreate: the native code starts there and looks for
         // the disc at once.
@@ -44,7 +52,7 @@ class SsxActivity : NativeActivity() {
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val cb = OnBackInvokedCallback { moveTaskToBack(true) }
+            val cb = OnBackInvokedCallback { panel.open() }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 cb,
@@ -53,6 +61,54 @@ class SsxActivity : NativeActivity() {
         }
         hideSystemBars()
         companion = CompanionScreen(this)
+        panel = SidePanel(this)
+        panel.markStarted()
+        handle = EdgeHandle(this, panel)
+        showHintOnce()
+        openRequestedPage(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openRequestedPage(intent)
+    }
+
+    /** A launcher notice that points at a page (the GPU driver that failed) opens the panel there. */
+    private fun openRequestedPage(intent: Intent?) {
+        if (intent?.getStringExtra(EXTRA_PAGE) == EXTRA_PAGE_DRIVER) {
+            window.decorView.postDelayed({ panel.open(DriverPage(panel)) }, 800)
+        }
+    }
+
+    /** The first starts: say how to open the menu. */
+    private fun showHintOnce() {
+        val prefs = getSharedPreferences("ui", MODE_PRIVATE)
+        val n = prefs.getInt("hint_count", 0)
+        if (n >= 2) return
+        prefs.edit().putInt("hint_count", n + 1).apply()
+        window.decorView.postDelayed({
+            Toast.makeText(this, "Swipe in from the left edge, or press Back or Guide, for the menu", Toast.LENGTH_LONG).show()
+        }, 2500)
+    }
+
+    /** Close the game for good (the process ends with the Activity). */
+    fun quitGame() {
+        finishAndRemoveTask()
+    }
+
+    /** End this game process and start it again (settings are read at start). */
+    fun restartGame() {
+        quitToLauncher(LauncherActivity.ACTION_RESTART)
+    }
+
+    /** Close the game and hand [action] to the launcher, which waits for the game process to end first. */
+    fun quitToLauncher(action: String) {
+        startActivity(
+            Intent(this, LauncherActivity::class.java)
+                .putExtra(LauncherActivity.EXTRA_ACTION, action)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        )
+        finish()
     }
 
     override fun onResume() {
@@ -79,16 +135,37 @@ class SsxActivity : NativeActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus) {
+            hideSystemBars()
+            handle.attach()
+        }
     }
 
     /** Back before Android 13 (from 13 on, the callback registered above). */
     @Deprecated("Superseded by OnBackInvokedCallback on Android 13+")
     override fun onBackPressed() {
-        moveTaskToBack(true)
+        panel.open()
+    }
+
+    /** The pad's Guide button opens the menu (the game does not use it). */
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_MODE) {
+            panel.open()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    @Deprecated("Activity result API without AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        panel.dispatchResult(requestCode, resultCode, data)
     }
 
     override fun onDestroy() {
+        handle.detach()
+        panel.dismissNow()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
         }
@@ -116,5 +193,11 @@ class SsxActivity : NativeActivity() {
                     View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 )
         }
+    }
+
+    companion object {
+        /** Launch extra: open the panel at this page ("driver"). */
+        const val EXTRA_PAGE = "page"
+        const val EXTRA_PAGE_DRIVER = "driver"
     }
 }

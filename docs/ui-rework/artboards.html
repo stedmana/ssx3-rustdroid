@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SSX 3 Rustdroid UI rework: artboards</title>
+<style>
+:root{--bg:#0b1218;--panel:#101820;--panel2:#162330;--line:#243546;--text:#eaf1f7;--mute:#93a4b3;--accent:#4fc3f7;--warm:#ff9f43;--ok:#7bd88f;--warn:#ffcc80}
+*{box-sizing:border-box}
+body{margin:0;background:transparent;color:var(--text);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+h2{font-size:15px;margin:26px 0 4px;letter-spacing:.2px}
+p.cap{margin:0 0 8px;color:var(--mute);font-size:12.5px}
+.wrap{padding:4px 0 24px}
+.board{container-type:inline-size;position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:1.5cqw;line-height:1.35}
+.board *{min-width:0}
+.game{position:absolute;inset:0;background:
+ radial-gradient(60% 40% at 70% 22%,#ffd9a0 0,#f3a35a 30%,transparent 62%),
+ linear-gradient(180deg,#27456a 0,#6f93b8 44%,#dfe9f2 45%,#c3d3e2 100%)}
+.game:after{content:"game view (placeholder)";position:absolute;right:2cqw;bottom:1.6cqw;color:#fff9;font-size:1.1cqw}
+.hud{position:absolute;left:2.5cqw;top:2cqw;color:#fff;font-weight:800;font-size:2.4cqw;text-shadow:0 .2cqw .6cqw #0008}
+.scrim{position:absolute;inset:0;background:#000a}
+.handle{position:absolute;left:0;top:38%;width:1.1cqw;height:14%;border-radius:0 1cqw 1cqw 0;background:#fff7;box-shadow:0 0 1cqw #0006}
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:4cqw;background:#101820ee;border:1px solid var(--line);padding:.9cqw 1.8cqw;border-radius:5cqw;font-size:1.45cqw;color:var(--text)}
+.toast b{color:var(--accent)}
+.drawer{position:absolute;left:0;top:0;bottom:0;width:33cqw;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;box-shadow:1cqw 0 3cqw #000a}
+.drawer.wide{width:60cqw}
+.dh{padding:1.3cqw 2cqw .6cqw;display:flex;gap:1.2cqw;align-items:center}
+.logo{width:4.2cqw;height:4.2cqw;border-radius:1.1cqw;background:linear-gradient(135deg,#4fc3f7,#1b6fa8);display:grid;place-items:center;font-weight:900;font-size:1.7cqw;color:#fff}
+.dh h1{margin:0;font-size:1.9cqw;line-height:1.1}.dh small{color:var(--mute);font-size:1.15cqw}
+.chip{display:inline-flex;gap:.5cqw;align-items:center;font-size:1.1cqw;color:var(--ok);background:#7bd88f1a;border:1px solid #7bd88f44;padding:.2cqw .8cqw;border-radius:5cqw;margin-top:.3cqw}
+.list{padding:.3cqw 1.2cqw;display:flex;flex-direction:column;gap:.05cqw;flex:1;overflow:hidden}
+.it{display:flex;gap:1.2cqw;align-items:center;padding:.5cqw 1cqw;border-radius:1.1cqw}
+.it .ic{width:2.5cqw;height:2.5cqw;border-radius:50%;background:var(--panel2);display:grid;place-items:center;font-size:1.5cqw}
+.it .t{font-size:1.5cqw;font-weight:600}.it .s{font-size:1.05cqw;color:var(--mute)}
+.it .go{margin-left:auto;color:var(--mute);font-size:1.6cqw}
+.it.sel{background:#4fc3f71f;outline:.2cqw solid var(--accent)}
+.it.primary{background:var(--accent);color:#06222f}.it.primary .s{color:#06222fbb}.it.primary .ic{background:#06222f22}
+.sep{height:1px;background:var(--line);margin:.2cqw 1cqw}
+.df{padding:.8cqw 2cqw;border-top:1px solid var(--line);display:flex;gap:1cqw;font-size:1.2cqw;color:var(--mute);align-items:center}
+.btn{display:inline-flex;align-items:center;gap:.6cqw;padding:.9cqw 1.8cqw;border-radius:1cqw;background:var(--panel2);border:1px solid var(--line);color:var(--text);font-size:1.4cqw;font-weight:600}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#06222f}
+.btn.warm{background:var(--warm);border-color:var(--warm);color:#2b1700}
+.btn.sm{padding:.5cqw 1.1cqw;font-size:1.2cqw;border-radius:.8cqw}
+.btn.ghost{background:transparent}
+.banner{margin:.4cqw 1.2cqw;padding:.7cqw 1.1cqw;border-radius:1cqw;background:#ffcc8022;border:1px solid #ffcc8066;color:var(--warn);font-size:1.2cqw;display:flex;gap:1cqw;align-items:center}
+.banner .btn{margin-left:auto}
+.stage{position:absolute;inset:0;background:radial-gradient(80% 90% at 12% 0,#16314a 0,var(--bg) 62%)}
+.stage:before{content:"";position:absolute;right:-8cqw;top:-10cqw;width:50cqw;height:50cqw;border-radius:50%;background:radial-gradient(circle,#4fc3f722,transparent 66%)}
+.hero{position:absolute;left:6cqw;top:0;bottom:0;width:44cqw;display:flex;flex-direction:column;justify-content:center;gap:1.2cqw}
+.hero .logo{width:7cqw;height:7cqw;border-radius:1.8cqw;font-size:2.8cqw}
+.hero h1{margin:0;font-size:4.6cqw;line-height:1.02;letter-spacing:-.1cqw}
+.hero p{margin:0;color:var(--mute);font-size:1.7cqw;max-width:36cqw}
+.card{position:absolute;right:6cqw;top:50%;transform:translateY(-50%);width:34cqw;background:var(--panel);border:1px solid var(--line);border-radius:1.6cqw;padding:2.2cqw;display:flex;flex-direction:column;gap:1.2cqw;box-shadow:0 2cqw 5cqw #0008}
+.card h3{margin:0;font-size:2cqw}.card p{margin:0;color:var(--mute);font-size:1.3cqw}
+.steps{display:flex;flex-direction:column;gap:.8cqw;margin:.4cqw 0}
+.st{display:flex;gap:1cqw;align-items:center;font-size:1.4cqw}
+.dot{width:2.4cqw;height:2.4cqw;border-radius:50%;display:grid;place-items:center;font-size:1.2cqw;font-weight:800;background:var(--panel2);border:1px solid var(--line);color:var(--mute);flex:none}
+.dot.done{background:var(--ok);color:#06220f;border-color:var(--ok)}.dot.now{background:var(--accent);color:#06222f;border-color:var(--accent)}
+.bar{height:.9cqw;border-radius:1cqw;background:var(--panel2);overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#81d4fa)}
+.foot{position:absolute;left:6cqw;right:6cqw;bottom:2.2cqw;display:flex;gap:2cqw;color:var(--mute);font-size:1.2cqw;align-items:center}
+.foot .r{margin-left:auto}
+.hint{position:absolute;left:0;right:0;bottom:0;padding:.9cqw 2cqw;background:#0008;display:flex;gap:2cqw;font-size:1.15cqw;color:var(--mute)}
+.hint b{color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:5cqw;padding:0 .7cqw;margin-right:.5cqw}
+.pg{flex:1;padding:0 2cqw;overflow:hidden;display:flex;flex-direction:column;gap:.5cqw}
+.top{display:flex;align-items:center;gap:1.2cqw;padding:2cqw 2cqw 1cqw}
+.back{width:3.6cqw;height:3.6cqw;border-radius:50%;background:var(--panel2);border:1px solid var(--line);display:grid;place-items:center;font-size:1.8cqw}
+.top h1{margin:0;font-size:2.2cqw}
+.tabs{display:flex;gap:.6cqw;padding:0 2cqw 1cqw}.tab{padding:.6cqw 1.4cqw;border-radius:5cqw;font-size:1.3cqw;color:var(--mute);background:var(--panel2)}.tab.on{background:var(--accent);color:#06222f;font-weight:700}
+.sh{font-size:1.15cqw;letter-spacing:.15cqw;text-transform:uppercase;color:var(--accent);margin:1cqw 0 .2cqw;font-weight:700}
+.row{display:flex;align-items:center;gap:1.4cqw;padding:.9cqw 0;border-bottom:1px solid #243546aa}
+.row .l{flex:1}.row .t{font-size:1.5cqw}.row .s{font-size:1.1cqw;color:var(--mute)}
+.seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:5cqw;padding:.25cqw;gap:.2cqw}
+.seg span{padding:.45cqw 1.2cqw;border-radius:5cqw;font-size:1.2cqw;color:var(--mute);white-space:nowrap}.seg span.on{background:var(--accent);color:#06222f;font-weight:700}
+.tg{width:4.4cqw;height:2.4cqw;border-radius:5cqw;background:var(--panel2);border:1px solid var(--line);position:relative;flex:none}.tg:after{content:"";position:absolute;left:.3cqw;top:.3cqw;width:1.7cqw;height:1.7cqw;border-radius:50%;background:var(--mute)}
+.tg.on{background:var(--accent)}.tg.on:after{left:2.2cqw;background:#06222f}
+.opt{display:flex;gap:1.2cqw;align-items:center;padding:1.1cqw 1.3cqw;border-radius:1.2cqw;background:var(--panel2);border:1px solid var(--line);margin:.4cqw 0}
+.opt.on{border-color:var(--accent);background:#4fc3f716}
+.rad{width:2cqw;height:2cqw;border-radius:50%;border:.25cqw solid var(--mute);flex:none}.opt.on .rad{border-color:var(--accent);background:radial-gradient(var(--accent) 38%,transparent 42%)}
+.opt .t{font-size:1.5cqw;font-weight:600}.opt .s{font-size:1.1cqw;color:var(--mute)}
+.tag{font-size:1cqw;padding:.1cqw .6cqw;border-radius:5cqw;background:#4fc3f722;color:var(--accent);margin-left:.5cqw}
+.cr{display:grid;grid-template-columns:1fr 1fr;gap:1cqw}
+.cr .c{background:var(--panel2);border:1px solid var(--line);border-radius:1.2cqw;padding:1.1cqw 1.3cqw;font-size:1.2cqw;color:var(--mute)}.cr .c b{display:block;color:var(--text);font-size:1.4cqw}
+.cr .big{grid-column:1/3;border-color:#ff9f4366;background:linear-gradient(135deg,#ff9f4322,var(--panel2))}.cr .big b{font-size:2cqw;color:var(--warm)}
+.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.shots img{width:100%;border-radius:6px;border:1px solid var(--line);display:block}
+.shots figcaption{font-size:11.5px;color:var(--mute);margin-top:3px}.shots figure{margin:0}
+.flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px}.flow span{background:var(--panel);border:1px solid var(--line);padding:5px 10px;border-radius:7px}.flow i{color:var(--mute);font-style:normal}
+ul.n{margin:4px 0 0;padding-left:18px;color:var(--mute);font-size:12.5px}ul.n b{color:var(--text)}
+</style></head><body><div class="wrap">
+
+<h2>0. Where we are now (emulator, real screenshots)</h2>
+<p class="cap">The launcher is a stack of default buttons; Settings is one long page with no back affordance of its own; Turnip is a free-text "Mesa driver options" field there while the real driver picker is a separate screen two taps away.</p>
+<div class="shots">
+<figure><img src="before/01-launcher.png"><figcaption>Launcher: buttons, no hierarchy, Play is not the focus</figcaption></figure>
+<figure><img src="before/02-settings-top.png"><figcaption>Settings: no header/back, dozens of spinners</figcaption></figure>
+<figure><img src="before/03-settings-driver-path.png"><figcaption>"Type something here" driver field, pointing at another screen</figcaption></figure>
+</div>
+
+<h2>1. The new flow</h2>
+<div class="flow"><span>First launch: Welcome</span><i>→</i><span>Pick disc</span><i>→</i><span>Checking</span><i>→</i><span>Verified (3 s, auto)</span><i>→</i><span><b>Game boots</b></span><i>…</i><span>every later launch: straight into the game</span></div>
+<ul class="n"><li>No launcher screen after setup. Opening the app boots the game; the disc screens only come back if the disc is missing or its access was lost.</li>
+<li><b>Side panel</b> (slides from the left) holds everything else: swipe from the left edge, tap the small handle, <b>Back</b>, or the gamepad <b>Guide/Mode</b> button. Same panel works with touch, controller and keyboard.</li></ul>
+
+<h2>2. First boot: welcome</h2>
+<p class="cap">One job on screen: choose the disc. The three steps set expectations; nothing else competes.</p>
+<div class="board"><div class="stage"></div>
+<div class="hero"><div class="logo">SSX</div><h1>SSX 3<br>on Android</h1><p>Native, no emulator. Bring your own disc image and you are racing in under a minute.</p></div>
+<div class="card"><h3>Let's get you set up</h3>
+<div class="steps"><div class="st"><span class="dot now">1</span>Choose your SSX 3 (USA) disc image</div><div class="st"><span class="dot">2</span>We check it (about 10 seconds)</div><div class="st"><span class="dot">3</span>The game starts by itself</div></div>
+<span class="btn pri" style="justify-content:center;font-size:1.7cqw;padding:1.2cqw">Choose disc image…</span>
+<p>An <b>.iso</b> of your own disc (SLUS-20772). It stays where it is; nothing is uploaded.</p></div>
+<div class="foot"><span>About and credits</span><span class="r">v0.1.0</span></div></div>
+
+<h2>3. Checking the disc</h2>
+<p class="cap">Real progress instead of a frozen screen. Failures say exactly what is wrong and offer the next action (wrong region, not an ISO, cannot read).</p>
+<div class="board"><div class="stage"></div>
+<div class="hero"><div class="logo">SSX</div><h1>Checking<br>your disc</h1><p>SSX 3 (USA).iso · 3.01 GB</p></div>
+<div class="card"><h3>Verifying</h3>
+<div class="steps"><div class="st"><span class="dot done">✓</span>Reading the disc</div><div class="st"><span class="dot done">✓</span>It is a PS2 disc image</div><div class="st"><span class="dot now">3</span>Checking it is SSX 3 (USA)…</div></div>
+<div class="bar"><i style="width:64%"></i></div><p>64%: this reads the whole file once, so it takes a few seconds.</p></div></div>
+
+<h2>4. Verified, starting</h2>
+<p class="cap">The good case boots by itself after a short countdown. The only decision (read in place vs copy) is a quiet toggle, not a mandatory step.</p>
+<div class="board"><div class="stage"></div>
+<div class="hero"><div class="logo">SSX</div><h1>Ready.</h1><p>Starting in 3…<br>The first start prepares your GPU and takes about a minute; after that it is instant.</p></div>
+<div class="card"><h3><span style="color:var(--ok)">✓</span> SSX 3 (USA) verified</h3>
+<div class="opt on"><span class="rad"></span><div><div class="t">Play from the file<span class="tag">recommended</span></div><div class="s">Reads the disc where it is. No extra space.</div></div></div>
+<div class="opt"><span class="rad"></span><div><div class="t">Copy into the app</div><div class="s">Needs 3.3 GB. Use it if the file lives on a cloud or SD source that is slow.</div></div></div>
+<div style="display:flex;gap:1cqw"><span class="btn warm" style="flex:1;justify-content:center">Start now</span><span class="btn ghost">Change disc</span></div></div></div>
+
+<h2>5. In the game (every launch after that)</h2>
+<p class="cap">The game is just the game. A subtle handle shows on the left edge for a few seconds, and the first time a toast says how to open the menu.</p>
+<div class="board"><div class="game"></div><div class="hud">SSX 3</div><div class="handle"></div>
+<div class="toast">Swipe in from the left, or press <b>Back</b> / <b>Guide</b>, for the menu</div></div>
+
+<h2>6. Side panel: home</h2>
+<p class="cap">Everything lives here, one level deep. Large rows for touch and a visible focus ring for controller/keyboard (d-pad up/down, A to open, B to go back). The game stays visible and pauses behind a scrim.</p>
+<div class="board"><div class="game"></div><div class="scrim"></div>
+<div class="drawer"><div class="dh"><div class="logo">SSX</div><div><h1>SSX 3 Rustdroid</h1><span class="chip">● Disc verified · USA</span></div></div>
+<div class="list">
+<div class="it primary"><span class="ic">▶</span><div><div class="t">Back to game</div><div class="s">Resume where you were</div></div></div>
+<div class="sep"></div>
+<div class="it sel"><span class="ic">🖥</span><div><div class="t">Graphics and display</div><div class="s">60 fps · 100% · Widescreen</div></div><span class="go">›</span></div>
+<div class="it"><span class="ic">🎮</span><div><div class="t">Controls</div><div class="s">Touch pad: auto · Second screen</div></div><span class="go">›</span></div>
+<div class="it"><span class="ic">⚙</span><div><div class="t">GPU driver</div><div class="s">System · Adreno 740</div></div><span class="go">›</span></div>
+<div class="it"><span class="ic">🖼</span><div><div class="t">Texture packs</div><div class="s">2 of 3 on</div></div><span class="go">›</span></div>
+<div class="it"><span class="ic">💾</span><div><div class="t">Saves</div><div class="s">Export or import the memory card</div></div><span class="go">›</span></div>
+<div class="it"><span class="ic">💿</span><div><div class="t">Disc</div><div class="s">SSX 3 (USA).iso · in place</div></div><span class="go">›</span></div>
+<div class="it"><span class="ic">♥</span><div><div class="t">About and credits</div><div class="s">Thank you, Anders</div></div><span class="go">›</span></div></div>
+<div class="banner"><span>2 changes will apply after a restart.</span><span class="btn sm warm">Restart game</span></div>
+<div class="df"><span>Exit to home</span><span style="margin-left:auto">Ⓑ Close</span></div></div>
+<div class="hint"><span><b>↕</b>Move</span><span><b>A</b>Open</span><span><b>B</b>Back</span><span><b>☰</b>Close menu</span></div></div>
+
+<h2>7. Graphics and display (a sub-page, same panel)</h2>
+<p class="cap">Same options as today, regrouped, with segmented controls and switches instead of dropdowns. A back arrow in the header always works; so do hardware Back and the controller's B. Tabs replace one endless scroll.</p>
+<div class="board"><div class="game"></div><div class="scrim"></div>
+<div class="drawer wide"><div class="top"><span class="back">←</span><h1>Graphics and display</h1></div>
+<div class="tabs"><span class="tab on">Display</span><span class="tab">Modern graphics</span><span class="tab">Performance</span></div>
+<div class="pg">
+<div class="row"><div class="l"><div class="t">Frame rate</div><div class="s">120 is experimental and needs a 120 Hz screen.</div></div><div class="seg"><span class="on">60 fps</span><span>120 fps</span></div></div>
+<div class="row"><div class="l"><div class="t">Render resolution</div><div class="s">Lower is faster. Scaled up to fill the screen.</div></div><div class="seg"><span>50%</span><span>75%</span><span class="on">100%</span><span>150%</span></div></div>
+<div class="row"><div class="l"><div class="t">Aspect ratio</div></div><div class="seg"><span class="on">Fill</span><span>16:9</span><span>4:3</span></div></div>
+<div class="row"><div class="l"><div class="t">HUD layout</div><div class="s">Widescreen puts the HUD at the screen edges.</div></div><div class="seg"><span class="on">Widescreen</span><span>4:3</span></div></div>
+<div class="row"><div class="l"><div class="t">Field of view</div></div><div class="seg"><span class="on">Standard</span><span>+10%</span><span>+20%</span><span>+30%</span></div></div>
+<div class="row"><div class="l"><div class="t">Show FPS</div></div><div class="tg"></div></div></div>
+<div class="banner"><span>Applies at the next start.</span><span class="btn sm warm">Restart game</span></div></div></div>
+
+<h2>8. GPU driver (replaces the typed field)</h2>
+<p class="cap">Picking a driver is choosing a card. Downloads and "import from file" live on the same page, so nobody types a path. The Mesa options box moves under Advanced with one-tap presets, and is only offered when a custom driver is selected.</p>
+<div class="board"><div class="game"></div><div class="scrim"></div>
+<div class="drawer wide"><div class="top"><span class="back">←</span><h1>GPU driver</h1><span style="margin-left:auto;color:var(--mute);font-size:1.2cqw">Adreno 740</span></div>
+<div class="pg">
+<div class="sh">Use</div>
+<div class="opt"><span class="rad"></span><div><div class="t">System driver<span class="tag">default</span></div><div class="s">The phone's own Vulkan driver. Safest.</div></div></div>
+<div class="opt on"><span class="rad"></span><div><div class="t">Turnip (Mesa) <span class="tag">installed</span></div><div class="s">From K11MCH1 · AdrenoToolsDrivers. If it fails to start, the next start falls back to the system driver.</div></div></div>
+<div class="sh">Get more</div>
+<div class="opt"><div style="flex:1"><div class="t">Turnip (Mesa main)</div><div class="s">StevenMXZ · Adreno-Tools-Drivers · newest release</div></div><span class="btn sm pri">Download</span></div>
+<div style="display:flex;gap:1cqw;margin-top:.6cqw"><span class="btn">Browse 7 sources</span><span class="btn">Import from file…</span></div>
+<div class="sh" style="margin-top:1.4cqw">Advanced ▾</div>
+<div class="s" style="color:var(--mute);font-size:1.1cqw">Mesa options: <span class="tag">TU_DEBUG=sysmem</span><span class="tag">+ add preset</span></div></div></div></div>
+
+<h2>9. About and credits</h2>
+<p class="cap">A proper shout-out, first and biggest to the author of ssx3-decomp. Links open on tap. The same text is in the README.</p>
+<div class="board"><div class="game"></div><div class="scrim"></div>
+<div class="drawer wide"><div class="top"><span class="back">←</span><h1>About and credits</h1></div>
+<div class="pg"><div class="cr">
+<div class="c big"><b>Anders Fischer-Nielsen: ssx3-decomp</b>The reason any of this exists: SSX 3 as a native Rust library, with a front-end API built for ports like this. Hundreds of commits of reverse engineering, in the open. Go star it and say thanks.</div>
+<div class="c"><b>Brad Richardson</b>ssx3-120 and the early Android branch</div>
+<div class="c"><b>ruffle-android · android-activity</b>Rust + wgpu on Android, NativeActivity glue</div>
+<div class="c"><b>libadrenotools · ARMSX2</b>Custom Vulkan drivers and the driver manager model</div>
+<div class="c"><b>Mesa Turnip · PCSX2 · HD pack makers</b>Drivers and the texture pack format</div>
+<div class="c" style="grid-column:1/3"><b>Bloodborne Android</b>The slide-open panel this menu is modelled on. Not affiliated with or endorsed by EA.</div></div></div></div></div>
+
+<h2>What it takes (and what I checked)</h2>
+<ul class="n">
+<li><b>Panel inside the game.</b> The game is a NativeActivity, and its Rust input loop answers Handled to touches. Android only passes events a native queue reports Unhandled on to Java views, so the panel gets its own window for the edge handle and the open panel (needs an on-device check, first thing I will test). No change to the renderer.</li>
+<li><b>Back bug.</b> Settings had no header or back control; Back worked on the emulator but nothing in the UI said so. Every page gets a visible back arrow; Back and B always step up one level.</li>
+<li><b>Settings apply at next start</b> (the engine boots once per process), so changes raise the "Restart game" banner; Restart kills the :game process and relaunches.</li>
+<li><b>Launcher stays only as a fallback</b> for setup and a missing disc. Existing Settings, GPU driver and Texture packs logic is reused inside the panel.</li></ul>
+</div></body></html>

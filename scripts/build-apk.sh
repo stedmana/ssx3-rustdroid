@@ -344,7 +344,7 @@ if [ $VARIANT = release ] && [ ! -f "$PROPS" ]; then
     Android only installs an update signed with the same key. Without it,
     the next build cannot replace the installed app: you would have to
     uninstall it, and uninstalling deletes your saves unless you export
-    them first (launcher > Export saves...).
+    them first (in-game menu > Saves > Export saves...).
     *************************************************************************
 EOF
 fi
@@ -423,7 +423,7 @@ if [ $INSTALL = 1 ]; then
         case "$res" in
         *UPDATE_INCOMPATIBLE* | *signatures*)
             die "the installed app is signed with another key (a debug build, or a lost key)." \
-                "Export your saves first (launcher > Export saves...), then:" \
+                "Export your saves first (in-game menu > Saves > Export saves...), then:" \
                 "  adb uninstall io.github.stedmana.ssx3rustdroid" \
                 "and run this again; import the saves afterwards." ;;
         *) die "adb install failed" ;;

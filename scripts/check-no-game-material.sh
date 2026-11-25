@@ -15,6 +15,11 @@ cd "$(dirname "$0")/.."
 # Our own images (no game material in them). Add a path here only for an
 # image that shows nothing of the game.
 ALLOWED_IMAGES='
+docs/ui-rework/before/01-launcher.png
+docs/ui-rework/before/02-settings-top.png
+docs/ui-rework/before/03-settings-driver-path.png
+docs/ui-rework/before/04-gpu-driver.png
+docs/ui-rework/after/02-verified.png
 '
 # Largest tracked file allowed, in bytes (the Gradle wrapper jar is ~45 KB,
 # Cargo.lock ~55 KB).
