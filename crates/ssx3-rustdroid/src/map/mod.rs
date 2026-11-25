@@ -11,9 +11,12 @@
 //! Plain Rust (no wgpu, no Android), tested on the host; the preview
 //! example (`examples/map_preview.rs`) draws dumps from the headless runner.
 
+pub mod atlas;
 pub mod camera;
 pub mod canvas;
 pub mod draw;
+pub mod font;
+pub mod portraits;
 pub mod routes;
 pub mod shape;
 

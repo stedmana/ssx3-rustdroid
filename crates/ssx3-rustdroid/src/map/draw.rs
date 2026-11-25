@@ -1,6 +1,7 @@
 //! Drawing the map: the layout (map area, standings panel, buttons), the two
 //! palettes, and one drawing routine for both canvases.
 
+use super::atlas;
 use super::canvas::{Align, Canvas, Rgba};
 use super::routes::Route;
 use super::shape::{fit_course, Rect, Shape, Xf, P2};
@@ -76,6 +77,15 @@ impl Layout {
             (Button::Pad, at(0, 1)),
             (Button::Pause, at(1, 1)),
         ]
+    }
+
+    /// A corner the map leaves for other overlays (the FPS readout): the
+    /// map area's bottom left. Only the course is drawn under it; pinned
+    /// markers keep out.
+    pub fn free_corner(&self) -> Rect {
+        let u = self.u;
+        let (w, h, m) = (200.0 * u, 64.0 * u, 8.0 * u);
+        [self.map[0] + m, self.map[1] + self.map[3] - h - m, w, h]
     }
 
     pub fn button_at(&self, x: f32, y: f32) -> Option<Button> {
@@ -208,6 +218,15 @@ fn ordinal(rank: i32) -> String {
     format!("{n}{suffix}")
 }
 
+/// A badge's letters: the name's first two (Mac and Moby both start
+/// with M), "?" for a rider the map does not know.
+fn initials(m: &Marker) -> String {
+    match m.character {
+        Some(_) => name(m).chars().take(2).collect::<String>().to_uppercase(),
+        None => "?".into(),
+    }
+}
+
 fn name(m: &Marker) -> &'static str {
     m.character
         .and_then(|c| CHARACTERS.get(c as usize).copied())
@@ -232,7 +251,7 @@ pub fn draw(map: &LiveMap, c: &mut dyn Canvas, w: f32, h: f32) {
             View::Course => {
                 if let Some(xf) = fit_course(shape, l.map, 56.0 * u) {
                     course(c, shape, &xf, p, u, 1.0);
-                    markers(map, c, &xf, p, u, 1.0, None, None);
+                    markers(map, c, &xf, p, u, 1.0, None, &[]);
                 }
             }
             View::Follow => follow(map, c, &l, shape, p),
@@ -443,7 +462,7 @@ fn checkered(c: &mut dyn Canvas, at: P2, ang: f32, p: &Palette, u: f32) {
 /// `clip`: the follow view's area (riders outside are pinned to its edge).
 /// The riders: back markers first, the leader over them, the player on top.
 /// `clip`: the follow view's area (riders outside are pinned to its edge).
-/// `avoid`: a box pinned markers keep out of (the inset).
+/// `avoid`: boxes pinned markers keep out of (the inset, the free corner).
 #[allow(clippy::too_many_arguments)]
 fn markers(
     map: &LiveMap,
@@ -453,7 +472,7 @@ fn markers(
     u: f32,
     zoom: f32,
     clip: Option<Rect>,
-    avoid: Option<Rect>,
+    avoid: &[Rect],
 ) {
     let mut order: Vec<&Marker> = map.markers.iter().collect();
     order.sort_by_key(|m| (m.human, std::cmp::Reverse(m.rank)));
@@ -471,20 +490,38 @@ fn markers(
             if q[0] < x0 || q[0] > x1 || q[1] < y0 || q[1] > y1 {
                 edge = true;
                 q = [q[0].clamp(x0, x1), q[1].clamp(y0, y1)];
-                if let Some(a) = avoid {
-                    if q[0] < a[0] + a[2] + inset && q[1] < a[1] + a[3] + inset {
-                        // Under the inset: to its edge, whichever is nearer.
-                        if (a[0] + a[2] + inset - q[0]) < (a[1] + a[3] + inset - q[1]) {
-                            q[0] = a[0] + a[2] + inset;
-                        } else {
-                            q[1] = a[1] + a[3] + inset;
-                        }
-                    }
+                for a in avoid {
+                    q = push_out(q, *a, inset, [x0, y0, x1, y1]);
                 }
             }
         }
         marker(map, c, m, q, xf.screen_angle(m.heading), p, u * zoom, edge);
     }
+}
+
+/// `q` moved out of box `a` grown by `margin`, to its nearest edge that is
+/// inside `bounds` (x0, y0, x1, y1); unmoved when outside.
+fn push_out(q: P2, a: Rect, margin: f32, bounds: [f32; 4]) -> P2 {
+    let (l, t, r, b) = (
+        a[0] - margin,
+        a[1] - margin,
+        a[0] + a[2] + margin,
+        a[1] + a[3] + margin,
+    );
+    if q[0] <= l || q[0] >= r || q[1] <= t || q[1] >= b {
+        return q;
+    }
+    let [x0, y0, x1, y1] = bounds;
+    [
+        (q[0] - l, [l, q[1]], l >= x0),
+        (r - q[0], [r, q[1]], r <= x1),
+        (q[1] - t, [q[0], t], t >= y0),
+        (b - q[1], [q[0], b], b <= y1),
+    ]
+    .into_iter()
+    .filter(|c| c.2)
+    .min_by(|a, b| a.0.total_cmp(&b.0))
+    .map_or(q, |c| c.1)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -500,42 +537,81 @@ fn marker(
 ) {
     let col = character_colour(m.character);
     let px = c.unit();
+    let pixel = px > 1.0;
     let ranked = map.status.as_ref().is_some_and(|s| s.ranked);
-    let label = if ranked {
-        (m.rank + 1).to_string()
-    } else {
-        name(m).chars().next().unwrap_or('?').to_string()
-    };
     // In pixels a digit needs a disc of at least 11 (5x7 glyph and a rim).
-    let min_r = if px > 1.0 { 5.5 * px } else { 0.0 };
+    let min_r = if pixel { 5.5 * px } else { 0.0 };
     if edge {
         // Off the view: a small pin at the edge.
-        let r = (13.0 * u).max(if px > 1.0 { 3.5 * px } else { 0.0 });
+        let r = (13.0 * u).max(if pixel { 3.5 * px } else { 0.0 });
         c.disc(q, r + 3.0 * u.max(px / 3.0), p.border);
         c.disc(q, r, alpha(col, 0.9));
         return;
     }
+    // The rider's face in a ring of their colour; the player's ring is
+    // white, wider, with a glow and the heading arrow. Without a face (no
+    // disc read yet, an unlockable rider): a badge of their colour with
+    // their initials.
+    let (r, ring) = if m.human {
+        ((27.0 * u).max(min_r + 2.0 * px), (5.0 * u).max(px))
+    } else {
+        ((21.0 * u).max(min_r + px), (3.5 * u).max(px))
+    };
     if m.human {
-        let r = (25.0 * u).max(min_r + px);
         let (s, co) = ang.sin_cos();
-        let d = r + (12.0 * u).max(2.5 * px);
+        let d = r + ring + (13.0 * u).max(2.5 * px);
         let tip = [q[0] + co * d, q[1] + s * d];
+        if !pixel {
+            c.disc(q, r + ring + 14.0 * u, alpha(p.snow, 0.10));
+            c.disc(q, r + ring + 8.0 * u, alpha(p.snow, 0.14));
+        }
         c.arrow(tip, (16.0 * u).max(4.0 * px), ang, p.border);
         c.arrow(tip, (11.0 * u).max(2.6 * px), ang, p.snow);
-        c.disc(q, r + (5.0 * u).max(px), p.border);
-        c.disc(q, r + (2.0 * u).max(px * 0.0), p.snow);
-        c.disc(q, r - (3.0 * u).max(px), col);
-        c.text(&label, q, 22.0 * u, Align::Centre, p.dark);
-    } else {
-        let r = (19.0 * u).max(min_r);
-        c.disc(q, r + (4.0 * u).max(px), p.border);
-        if ranked && m.rank == 0 {
-            c.disc(q, r + u, GOLD);
-            c.disc(q, r - (3.0 * u).max(px), col);
+    }
+    c.disc(q, r + ring + (3.0 * u).max(px), p.border);
+    c.disc(q, r + ring, if m.human { p.snow } else { col });
+    let face_r = r - if m.human { 0.0 } else { (1.0 * u).max(0.0) };
+    let face = m
+        .character
+        .is_some_and(|ch| c.portrait(q, face_r, ch as u32));
+    if !face {
+        c.disc(q, face_r, if m.human { col } else { alpha(col, 0.92) });
+        if pixel {
+            // One glyph fits: the place, else the initial.
+            let label = if ranked {
+                (m.rank + 1).to_string()
+            } else {
+                initials(m)[..1].to_string()
+            };
+            c.text(&label, q, 7.0 * px, Align::Centre, p.dark);
         } else {
-            c.disc(q, r, col);
+            c.text(&initials(m), q, face_r * 0.78, Align::Centre, p.dark);
         }
-        c.text(&label, q, 18.0 * u, Align::Centre, p.dark);
+    }
+    // The place, on a tag at the lower right (gold, silver, bronze for the
+    // first three).
+    if ranked && (face || !pixel) {
+        let digits = (m.rank + 1).to_string();
+        let th = if pixel { 7.0 * px } else { 15.0 * u };
+        let tw = c.text_width(&digits, th);
+        let (hw, hh) = if pixel {
+            (tw / 2.0 + px, th / 2.0 + px)
+        } else {
+            ((tw / 2.0 + 5.0 * u).max(11.0 * u), 11.0 * u)
+        };
+        // Mostly outside the face in pixels (the glyph is big there).
+        let k = if pixel { 1.0 } else { 0.74 };
+        let t = [q[0] + k * (r + ring), q[1] + k * (r + ring)];
+        let bg = if m.rank < 3 {
+            rank_colour(m.rank, p)
+        } else {
+            p.panel
+        };
+        let fg = if m.rank < 3 { p.dark } else { p.text };
+        let b = (2.5 * u).max(px);
+        c.rect(t, [hw + b, hh + b], hh + b, 0.0, p.border);
+        c.rect(t, [hw, hh], if pixel { 0.0 } else { hh }, 0.0, bg);
+        c.text(&digits, [t[0], t[1]], th, Align::Centre, fg);
     }
     if m.finished {
         // A small chequered tag.
@@ -573,7 +649,7 @@ fn follow(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, s: &Shape, p: &Palette)
         // No player: the course view.
         if let Some(xf) = fit_course(s, r, 56.0 * u) {
             course(c, s, &xf, p, u, 1.0);
-            markers(map, c, &xf, p, u, 1.0, None, None);
+            markers(map, c, &xf, p, u, 1.0, None, &[]);
         }
         return;
     };
@@ -613,7 +689,7 @@ fn follow(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, s: &Shape, p: &Palette)
     let iw = (r[2] * 0.30).max(150.0 * u);
     let ih = (r[3] * 0.36).max(150.0 * u);
     let inset = [r[0] + 18.0 * u, r[1] + 18.0 * u, iw, ih];
-    markers(map, c, &xf, p, u, 1.2, Some(r), Some(inset));
+    markers(map, c, &xf, p, u, 1.2, Some(r), &[inset, l.free_corner()]);
     let mid = [inset[0] + iw / 2.0, inset[1] + ih / 2.0];
     c.rect(
         mid,
@@ -792,11 +868,20 @@ fn panel(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, p: &Palette) {
         } else {
             (row_h * 0.3).min(17.0 * u)
         };
-        c.disc([x + cr, mid], cr + (3.0 * u).max(px), p.border);
-        c.disc([x + cr, mid], cr, col);
-        if !pixel {
-            let initial = name(m).chars().next().unwrap_or('?').to_string();
-            c.text(&initial, [x + cr, mid], cr * 1.05, Align::Centre, p.dark);
+        // The face in a ring of the rider's colour, else a badge.
+        let at = [x + cr, mid];
+        c.disc(at, cr + (3.0 * u).max(px), p.border);
+        let face = m.character.is_some_and(|ch| {
+            !pixel && atlas::has_portrait(ch as u32) && {
+                c.disc(at, cr, col);
+                c.portrait(at, cr - (2.5 * u).max(px), ch as u32)
+            }
+        });
+        if !face {
+            c.disc(at, cr, col);
+            if !pixel {
+                c.text(&initials(m), at, cr * 0.85, Align::Centre, p.dark);
+            }
         }
         x += 2.0 * cr + if pixel { 3.0 * px } else { 14.0 * u };
         let gap = if m.finished {
@@ -1075,6 +1160,30 @@ mod tests {
                 assert!(r[2] > 40.0 * l.u && r[3] > 40.0 * l.u);
             }
         }
+    }
+
+    #[test]
+    fn pins_keep_out_of_boxes() {
+        let b = [0.0, 0.0, 1000.0, 1000.0];
+        // Nearer the box's right edge than its top.
+        assert_eq!(
+            push_out([90.0, 50.0], [0.0, 0.0, 100.0, 200.0], 10.0, b),
+            [110.0, 50.0]
+        );
+        // Outside: unmoved.
+        assert_eq!(
+            push_out([300.0, 50.0], [0.0, 0.0, 100.0, 200.0], 10.0, b),
+            [300.0, 50.0]
+        );
+        // The nearest edge (left) is off bounds: the next one.
+        assert_eq!(
+            push_out([5.0, 150.0], [0.0, 100.0, 100.0, 100.0], 10.0, b),
+            [5.0, 90.0]
+        );
+        let l = Layout::new(1240.0, 1080.0);
+        let f = l.free_corner();
+        assert!(f[0] >= l.map[0] && f[1] + f[3] <= l.map[1] + l.map[3]);
+        assert!(f[0] + f[2] <= l.map[0] + l.map[2]);
     }
 
     #[test]

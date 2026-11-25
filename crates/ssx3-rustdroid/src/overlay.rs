@@ -3,14 +3,20 @@
 //! One instanced draw of a four-vertex strip per quad. The fragment shader
 //! evaluates the quad's signed distance function in pixels and covers the
 //! pixel by `0.5 - d`, which antialiases every edge with no textures. Glyphs
-//! read their 5×7 bits from the instance. Colours are sRGB with straight
-//! alpha; output is premultiplied and blended over what is there.
+//! read their 5×7 bits from the instance; the race map's smooth font and
+//! portraits come from one atlas texture (`map/atlas.rs`, uploaded when it
+//! changes). Colours are sRGB with straight alpha; output is premultiplied
+//! and blended over what is there.
 
+use crate::map::atlas;
 use crate::ui::{as_bytes, Quad, QUAD_BYTES};
 
 const SHADER: &str = r#"
 struct Screen { size: vec2<f32>, encode: f32, _pad: f32 };
 @group(0) @binding(0) var<uniform> screen: Screen;
+// The race map's atlas (map/atlas.rs): the font's distances, portraits.
+@group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var atlas_smp: sampler;
 
 struct Inst {
     @location(0) centre: vec2<f32>,
@@ -73,6 +79,17 @@ fn glyph_bit(bits_lo: f32, bits_hi: f32, col: u32, row: u32) -> bool {
     return ((u32(bits_hi) >> (i - 20u)) & 1u) == 1u;
 }
 
+// Atlas cell `idx` (16 x 7 cells of 64 pixels) sampled across the quad;
+// `inset`: keep this many pixels off the cell's edge (no bleeding from the
+// next cell).
+fn atlas_at(v: VOut, inset: f32) -> vec4<f32> {
+    let idx = u32(v.params.x + 0.5);
+    let cell = vec2<f32>(f32(idx % 16u), f32(idx / 16u)) * 64.0;
+    let uv = (v.local + v.half) / (2.0 * v.half);
+    let px = cell + clamp(uv * 64.0, vec2<f32>(inset), vec2<f32>(64.0 - inset));
+    return textureSampleLevel(atlas, atlas_smp, px / vec2<f32>(textureDimensions(atlas)), 0.0);
+}
+
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
     let lo = c / 12.92;
     let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
@@ -82,6 +99,7 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
 @fragment fn fs(v: VOut) -> @location(0) vec4<f32> {
     let kind = u32(v.params.z + 0.5);
     var cover = 0.0;
+    var colour_rgb = v.colour.rgb;
     if (kind == 0u) {
         var d = sd_box(v.local, v.half, v.params.x);
         if (v.params.y > 0.0) {
@@ -100,6 +118,18 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
             d = abs(d + v.params.y / 2.0) - v.params.y / 2.0;
         }
         cover = clamp(0.5 - d, 0.0, 1.0);
+    } else if (kind == 4u) {
+        // Smooth font glyph: the distance (atlas pixels, 6 at full range)
+        // in screen pixels, plus the extra weight.
+        let d = (atlas_at(v, 0.0).a - 128.0 / 255.0) * (255.0 / 127.0) * 6.0 + v.params.y;
+        let k = v.half.x * 2.0 / 64.0;
+        cover = clamp(0.5 + d * k, 0.0, 1.0);
+    } else if (kind == 5u) {
+        // An atlas image (a portrait) in a disc.
+        let t = atlas_at(v, 0.5);
+        let d = length(v.local) - v.half.x;
+        cover = clamp(0.5 - d, 0.0, 1.0) * t.a;
+        colour_rgb = t.rgb;
     } else {
         // Glyph: 5x7 cells over the box.
         let uv = (v.local + v.half) / (2.0 * v.half);
@@ -114,7 +144,7 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     let a = v.colour.a * cover;
     // An sRGB target encodes on write: hand it linear colour. A UNORM one
     // without an sRGB view stores what it gets.
-    var rgb = v.colour.rgb;
+    var rgb = colour_rgb;
     if (screen.encode < 0.5) {
         rgb = to_linear(rgb);
     }
@@ -131,6 +161,9 @@ pub struct Painter {
     capacity: usize,
     /// The target stores sRGB values as given (no sRGB view).
     encode: bool,
+    /// The race map's atlas and the generation uploaded.
+    atlas: wgpu::Texture,
+    atlas_generation: u64,
 }
 
 impl Painter {
@@ -182,13 +215,46 @@ impl Painter {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("android-overlay-atlas"),
+            size: wgpu::Extent3d {
+                width: atlas::W,
+                height: atlas::H,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // Not sRGB: the font's alpha is a distance; portraits are blended
+            // as stored, like every other colour here.
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("android-overlay-atlas"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let view = atlas.create_view(&Default::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("android-overlay"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
         });
         let capacity = 512;
         Self {
@@ -198,6 +264,8 @@ impl Painter {
             instances: Self::instance_buffer(device, capacity),
             capacity,
             encode,
+            atlas,
+            atlas_generation: 0,
         }
     }
 
@@ -221,6 +289,30 @@ impl Painter {
     ) {
         if quads.is_empty() {
             return;
+        }
+        // The atlas, once and again when portraits come in.
+        if self.atlas_generation != atlas::generation() {
+            let (generation, rgba) = atlas::snapshot();
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.atlas,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(atlas::W * 4),
+                    rows_per_image: Some(atlas::H),
+                },
+                wgpu::Extent3d {
+                    width: atlas::W,
+                    height: atlas::H,
+                    depth_or_array_layers: 1,
+                },
+            );
+            self.atlas_generation = generation;
         }
         if quads.len() > self.capacity {
             self.capacity = quads.len().next_power_of_two();

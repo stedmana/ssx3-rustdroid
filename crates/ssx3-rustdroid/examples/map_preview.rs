@@ -6,6 +6,9 @@
 //! cargo run -p ssx3-rustdroid --example map_preview -- racemap.txt out/ [W H] [frame...]
 //! ```
 //!
+//! With `SSX3_ISO` set to the disc image, the riders' faces are read from
+//! it (`map/portraits.rs`); without, the markers are badges.
+//!
 //! Every snapshot is fed to the map in order (so smoothing and the follow
 //! camera behave as on the device, at the dump's rate); at the chosen frames
 //! (default: the last) it writes `map-<frame>-<view>-<style>.png` for both
@@ -15,7 +18,8 @@
 
 use ssx3_racemap::dump;
 use ssx3_rustdroid::map::canvas::{PixelCanvas, QuadCanvas};
-use ssx3_rustdroid::map::{draw, LiveMap, Style, View};
+use ssx3_rustdroid::map::font as sdf;
+use ssx3_rustdroid::map::{atlas, draw, portraits, LiveMap, Style, View};
 use ssx3_rustdroid::ui::{font, Quad};
 
 fn main() {
@@ -32,6 +36,12 @@ fn main() {
         _ => (1240u32, 1080u32),
     };
     let frames: Vec<u32> = args.iter().skip(5).filter_map(|a| a.parse().ok()).collect();
+    if let Some(iso) = std::env::var_os("SSX3_ISO") {
+        match faces(std::path::Path::new(&iso)) {
+            Ok(n) => eprintln!("{n} faces from the disc"),
+            Err(e) => eprintln!("no faces: {e}"),
+        }
+    }
     let d = dump::parse(&text);
     eprintln!(
         "{} track paths, {} ai paths, {} snapshots",
@@ -95,6 +105,32 @@ fn main() {
             }
         }
     }
+}
+
+/// The riders' faces from the disc image at `iso`.
+fn faces(iso: &std::path::Path) -> std::io::Result<usize> {
+    use ssx3_rustdroid::iso9660::{self, ReadAt};
+    use std::io::{Read, Seek, SeekFrom};
+    struct F(std::fs::File, u64);
+    impl ReadAt for F {
+        fn len(&self) -> u64 {
+            self.1
+        }
+        fn read_at(&mut self, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
+            self.0.seek(SeekFrom::Start(off))?;
+            self.0.read_exact(buf)
+        }
+    }
+    let f = std::fs::File::open(iso)?;
+    let len = f.metadata()?.len();
+    let mut r = F(f, len);
+    let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    let vol = iso9660::volume(&mut r)?.ok_or_else(not_found)?;
+    let e = iso9660::find(&mut r, &vol, portraits::CHARPIC)?.ok_or_else(not_found)?;
+    let t = std::time::Instant::now();
+    let n = portraits::install(&iso9660::read_file(&mut r, &e, 16 << 20)?);
+    eprintln!("faces: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+    Ok(n)
 }
 
 fn render(map: &LiveMap, w: u32, h: u32) -> Vec<u32> {
@@ -171,6 +207,7 @@ fn raster(img: &mut [u32], w: u32, h: u32, q: &Quad) {
         (q.centre[1] + rmax).ceil().min(h as f32 - 1.0) as i32,
     );
     let kind = (q.params[2] + 0.5) as u32;
+    let atlas_img = atlas::snapshot().1;
     for y in y0..=y1 {
         for x in x0..=x1 {
             let d = [x as f32 + 0.5 - q.centre[0], y as f32 + 0.5 - q.centre[1]];
@@ -178,7 +215,26 @@ fn raster(img: &mut [u32], w: u32, h: u32, q: &Quad) {
             if local[0].abs() > ext[0] || local[1].abs() > ext[1] {
                 continue;
             }
+            let mut rgb = [q.colour[0], q.colour[1], q.colour[2]];
+            let uv = [
+                ((local[0] + q.half[0]) / (2.0 * q.half[0])).clamp(0.0, 1.0),
+                ((local[1] + q.half[1]) / (2.0 * q.half[1])).clamp(0.0, 1.0),
+            ];
             let cover = match kind {
+                4 => {
+                    let cell = (q.params[0] + 0.5) as u32;
+                    let c = sdf::CELL as f32;
+                    let d = sdf::distance(cell, uv[0] * c, uv[1] * c) + q.params[1];
+                    let k = q.half[0] * 2.0 / c;
+                    (0.5 + d * k).clamp(0.0, 1.0)
+                }
+                5 => {
+                    let slot = (q.params[0] + 0.5) as u32 - atlas::PORTRAIT_BASE;
+                    let t = atlas::portrait_at(&atlas_img, slot, uv[0], uv[1]);
+                    rgb = [t[0], t[1], t[2]];
+                    let d = (local[0] * local[0] + local[1] * local[1]).sqrt() - q.half[0];
+                    (0.5 - d).clamp(0.0, 1.0) * t[3]
+                }
                 0 => {
                     let mut d = sd_box(local, q.half, q.params[0]);
                     if q.params[1] > 0.0 {
@@ -224,10 +280,7 @@ fn raster(img: &mut [u32], w: u32, h: u32, q: &Quad) {
                 let dv = ((dst >> sh) & 0xff) as f32 / 255.0;
                 ((dv + (v - dv) * al).clamp(0.0, 1.0) * 255.0 + 0.5) as u32
             };
-            img[i] = mix(0, q.colour[0])
-                | mix(8, q.colour[1]) << 8
-                | mix(16, q.colour[2]) << 16
-                | 0xff00_0000;
+            img[i] = mix(0, rgb[0]) | mix(8, rgb[1]) << 8 | mix(16, rgb[2]) << 16 | 0xff00_0000;
         }
     }
 }

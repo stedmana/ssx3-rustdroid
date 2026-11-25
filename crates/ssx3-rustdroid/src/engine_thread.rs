@@ -219,6 +219,8 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
     if !in_place {
         log::info!("disc image {}", iso.display());
     }
+    // The race map's rider faces, read from the disc meanwhile.
+    crate::map::portraits::load_in_background(iso.clone());
     settings
         .defaults()
         .insert("SSX3_ISO".into(), iso.display().to_string());
