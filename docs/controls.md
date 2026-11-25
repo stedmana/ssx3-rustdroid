@@ -162,12 +162,13 @@ MS      16.7      the mean frame time over the last 0.5 s
   bottom right below the pad's controls, or in the race map's side panel
   above its buttons (the portrait map: between the standings and the
   buttons, smaller); without a second screen it goes top right.
-- **Cost**: on the CPU, recording a frame and moving the prebuilt quads
-  into place is about 0.2 µs a frame; the rebuild every 0.5 s (statistics
-  over the 10 s window, 74 quads) is at most about 30 µs (host, release
-  build, 10 minutes of 120 Hz frames). In the app the engine thread logs
-  its own share every 30 s (`fps readout: … us per frame`, tag `ssx3`).
-  On the GPU it is 74 more quads in the overlay pass.
+- **Cost**: on the AYN Thor, 2–3.5 µs a frame on the engine thread
+  (recording the frame, the rebuild every 0.5 s, placing the 74 quads; the
+  app logs it every 30 s: `fps readout: … us per frame`, tag `ssx3`), about
+  0.02 % of a 60 Hz frame. The BRA2 race with `RUSTDROID_STATS=1` ran the
+  same with and without it (59.9 fps, p50 16.65 / 16.66 ms, p99 19.8 /
+  19.7 ms over 10–60 s). On the host (release build) it is about 0.2 µs a
+  frame, the rebuild at most about 30 µs.
 
 ### Settings (`settings.cfg` in the save folder)
 
