@@ -84,7 +84,14 @@ object SettingsFile {
         }
     }
 
-    /** The game rate the settings ask for (Hz). */
-    fun tickHz(values: Map<String, String>): Int =
-        values["SSX3_TICK_HZ"]?.toIntOrNull()?.takeIf { it in 30..480 } ?: 60
+    /**
+     * The frame rate the settings ask for (Hz): `RUSTDROID_FRAME_RATE` (60 or
+     * 120; other values: the offered rate at or below), else the old settings
+     * screen's `SSX3_TICK_HZ`, else 60. Mirrors `settings::frame_rate` (Rust).
+     */
+    fun frameRate(values: Map<String, String>): Int {
+        val fr = values["RUSTDROID_FRAME_RATE"]?.trim()?.toIntOrNull()?.takeIf { it in 30..480 }
+        if (fr != null) return if (fr >= 120) 120 else 60
+        return values["SSX3_TICK_HZ"]?.trim()?.toIntOrNull()?.takeIf { it in 30..480 } ?: 60
+    }
 }

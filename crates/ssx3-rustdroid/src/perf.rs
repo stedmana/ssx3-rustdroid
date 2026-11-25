@@ -7,7 +7,8 @@
 //! (tag `ssx3`) with:
 //!
 //! - presents per second and the frame time (present to present) p50, p95,
-//!   p99 and max; the game's time per image (`Engine::advance`) p50/p95/p99;
+//!   p99 and max, the images over 20 ms and the late ones (over 1.5 × p50:
+//!   a missed refresh at 60 or 120 Hz); the game's time per image (`Engine::advance`) p50/p95/p99;
 //! - the engine's own timings for the window (frame sink and renderer
 //!   stages, the waits for the depth readback and the render queue): the
 //!   numbers of `Engine::timing_report`, made per window;
@@ -135,12 +136,16 @@ impl Reporter {
         let mut f = w.frames.clone();
         let mut g = w.game.clone();
         let fps = w.frames.len() as f64 / secs;
+        // Images that came more than 1.5 typical frames after the last one
+        // (a missed refresh at any frame rate).
+        let p50 = pct(&mut f, 50.0);
+        let late = f.iter().filter(|&&x| x > 1.5 * p50).count();
         let cpus: Vec<String> = (0..16)
             .filter(|&c| w.cpus[c] > 0)
             .map(|c| format!("{c}:{}", w.cpus[c]))
             .collect();
         log::info!(
-            "stats: t={:.0} masks_set={sets} fps={:.1} vsyncs/s={:.1} frame_ms p50={:.1} p95={:.1} p99={:.1} max={:.1} over20={} ; game_ms p50={:.1} p95={:.1} p99={:.1} ; {} ; engine_cpu {} ; threads {} ; {} ; vk={}",
+            "stats: t={:.0} masks_set={sets} fps={:.1} vsyncs/s={:.1} frame_ms p50={:.1} p95={:.1} p99={:.1} max={:.1} over20={} late={} ; game_ms p50={:.1} p95={:.1} p99={:.1} ; {} ; engine_cpu {} ; threads {} ; {} ; vk={}",
             self.start.elapsed().as_secs_f64(),
             fps,
             w.vsyncs as f64 / secs,
@@ -149,6 +154,7 @@ impl Reporter {
             pct(&mut f, 99.0),
             f.last().copied().unwrap_or(0.0),
             f.iter().filter(|&&x| x > 20.0).count(),
+            late,
             pct(&mut g, 50.0),
             pct(&mut g, 95.0),
             pct(&mut g, 99.0),

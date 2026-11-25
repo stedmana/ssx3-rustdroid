@@ -1,0 +1,43 @@
+diff --git a/crates/ssx3-game/src/tick.rs b/crates/ssx3-game/src/tick.rs
+index 5f3c5da..3cebf92 100644
+--- a/crates/ssx3-game/src/tick.rs
++++ b/crates/ssx3-game/src/tick.rs
+@@ -254,6 +254,38 @@ pub const PER_TICK: &[(u32, u32, PerTick)] = &[
+     // RollerModifier_Update (0x35e850): a rolling object's damping decays
+     // *0.8333 per tick.
+     (0x004a_0714, 0x3f55_5555, PerTick::Decay),
++    // ssx3-rustdroid patch 0050: more slewed-parameter rates, consumed once
++    // per update by Rider_UpdateSlewedParams like the ones above (the rider
++    // +0x1f0 `{value, rate, target}` triples; each entry is loaded at one
++    // site and stored straight into a rate). Measured at 120 Hz before
++    // (RUSTDROID_SLEWPROBE, docs/m8-120fps.md): these rates kept their 60 Hz
++    // values, so the poses they drive moved twice as fast.
++    // RiderCruiseSub_HandleInput (0x131620): the carve (+0x200), +0x218 and
++    // +0x224 rates while riding, 1/30 per tick.
++    (0x0049_bb04, 0x3d08_8889, PerTick::Step),
++    (0x0049_bb08, 0x3d08_8889, PerTick::Step),
++    (0x0049_bb0c, 0x3d08_8889, PerTick::Step),
++    (0x0049_bb10, 0x3d08_8889, PerTick::Step),
++    (0x0049_bb18, 0x3d08_8889, PerTick::Step),
++    (0x0049_bb30, 0x3d08_8889, PerTick::Step),
++    // RiderBumpSub_HandleInput (0x12e778): the carve rate (+0x200).
++    (0x0049_b958, 0x3d08_8889, PerTick::Step),
++    // RiderRailslideSub_Enter (0x131d08) and _Exit (0x132048): the carve
++    // rate (+0x200) and the rail pose rate (+0x23c), 1/15 per tick.
++    (0x0049_bb44, 0x3d88_8889, PerTick::Step),
++    (0x0049_bb4c, 0x3d88_8889, PerTick::Step),
++    (0x0049_bb50, 0x3d88_8889, PerTick::Step),
++    (0x0049_bb58, 0x3d88_8889, PerTick::Step),
++    (0x0049_bb5c, 0x3d88_8889, PerTick::Step),
++    // RiderHandplantSub_Exit (0x132f98): the +0x248 rate.
++    (0x0049_bba4, 0x3d4c_ccce, PerTick::Step),
++    // RiderSpinSub_HandleInput (0x133308): the spin/flip pose rates (+0x290,
++    // +0x29c), 1/6 per tick.
++    (0x0049_bca8, 0x3e2a_aaab, PerTick::Step),
++    // RiderGroundState_Exit (0x13f410): leaving the ground, the +0x20c and
++    // +0x2c0 rates (0.05) and the +0x2cc rate (5/3).
++    (0x0049_c148, 0x3d4c_ccce, PerTick::Step),
++    (0x0049_c14c, 0x3fd5_5556, PerTick::Step),
+ ];
+ 
+ /// The value of [`PER_TICK`] entries at `hz`: (entry, bits) pairs, the

@@ -16,7 +16,7 @@ use ssx3_engine::{ssx3_core, ssx3_game, ssx3_iop, ssx3_ps2};
 use ssx3_engine::{Audio, Engine, EngineConfig, EnvSettings};
 
 use crate::options::Options;
-use crate::{png, racemap, script};
+use crate::{png, racemap, script, slewprobe};
 
 pub fn run(opts: Options) {
     ssx3_engine::init_paths(opts.data_root.clone(), opts.save_root.clone(), true);
@@ -106,6 +106,7 @@ pub fn run(opts: Options) {
     let mut bench_ms: Vec<f64> = Vec::new();
     let mut ran = 0u64;
     let mut probe = racemap::Probe::from_env();
+    let mut slews = slewprobe::Probe::from_env();
     for f in 1..=frames {
         let frame_start = Instant::now();
         if let (Some((from, _)), Some(g)) = (bench, &gfx) {
@@ -149,6 +150,9 @@ pub fn run(opts: Options) {
         let alive = engine.step();
         ran = f;
         if let Some(p) = probe.as_mut() {
+            p.frame(f, &engine.cpu().bus.ram);
+        }
+        if let Some(p) = slews.as_mut() {
             p.frame(f, &engine.cpu().bus.ram);
         }
         // (The desktop calls `ssx3_ee_rt::prof::frame(f)` here: a no-op
@@ -312,6 +316,9 @@ pub fn run(opts: Options) {
             "sio: {}",
             String::from_utf8_lossy(&ssx3_ps2::m!(c).hw.sio_line)
         );
+    }
+    if let Some(p) = &slews {
+        p.report();
     }
     // Summary for the M1 report.
     eprintln!("[headless-android] timing: {}", engine.timing_report());
