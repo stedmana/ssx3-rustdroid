@@ -114,7 +114,10 @@ dropped its `wgpu::Surface`.
    standings; a course view and a follow view, smooth or pixel-art. Read
    from guest RAM (never written).
 3. **Settings and diagnostics** (M4): the `settings.cfg` options as toggles,
-   FPS and frame-time graph (`Engine::timing_report`), the audio state.
+   the audio state. The FPS readout (fps, 1% low, frame time and a
+   frame-time graph of the top screen) shows here with
+   `RUSTDROID_FPS=companion`: below the pad's controls, or in the race
+   map's side panel above its buttons ([controls.md](controls.md#fps-readout)).
 4. When the bottom screen is off or absent, (1) falls back to the overlay on
    the main screen and (2)–(3) to a pause menu.
 

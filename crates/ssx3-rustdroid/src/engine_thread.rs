@@ -566,6 +566,8 @@ impl Runner {
         let mut hint_in: Option<u32> = self.opts.adpf.then_some(120);
         // Game time since the last present (ADPF's work duration).
         let mut work = Duration::ZERO;
+        // Present to present: the FPS readout and the statistics.
+        let mut clock = crate::fps::PresentClock::default();
         let mut halted = false;
         loop {
             if !self.take_messages(engine.frames()) {
@@ -648,6 +650,8 @@ impl Runner {
                 }
             }
             if !self.showing() {
+                // In the background: the time away is not a frame.
+                clock.restart();
                 continue;
             }
             if self.onscreen.paused() {
@@ -667,6 +671,7 @@ impl Runner {
                     std::thread::sleep(Duration::from_millis(15));
                 }
                 stats.restart();
+                clock.restart();
                 if let Some(r) = recorder.as_mut() {
                     r.restart();
                 }
@@ -733,6 +738,11 @@ impl Runner {
                 let t = Instant::now();
                 match p.present(image.as_ref(), colour::BLACK, &self.quads) {
                     Ok(()) => {
+                        let now = Instant::now();
+                        let dt = clock.presented(now);
+                        if let Some(dt) = dt {
+                            self.onscreen.fps_frame((now - start).as_secs_f64(), dt);
+                        }
                         stats.presented();
                         // The driver started: a few seconds of game images
                         // (boot, title) went out on it.
@@ -742,7 +752,7 @@ impl Runner {
                             }
                         }
                         if let Some(r) = recorder.as_mut() {
-                            r.presented();
+                            r.presented(dt);
                         }
                         if let Some(h) = hint.as_mut() {
                             h.report(work);

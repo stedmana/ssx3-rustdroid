@@ -132,6 +132,44 @@ the display.
   sound silent); the last image stays, dimmed, with "PAUSED" over it; the
   same button resumes. It is the place the settings menu will hang from.
 
+### FPS readout
+
+`RUSTDROID_FPS` (the settings screen's **Show FPS**; default off) shows a
+small panel with the main screen's frame rate, made by the same quads and
+5×7 font as the controls (`fps.rs`, drawn from `onscreen.rs`):
+
+```
+FPS     60.0      images per second over the last 0.5 s
+1% LOW  57.9      the slowest 1 % of the last 10 s's frames, averaged
+MS      16.7      the mean frame time over the last 0.5 s
+▁▁▁▁█▁▁▁▁▁▁▁      the last 10 s: the longest frame per 0.2 s
+```
+
+- **Measured** from present to present on the top screen (the engine
+  loop's `PresentClock`, which also feeds `RUSTDROID_STATS`), not from game
+  ticks, so it works the same at 60 and 120 Hz. A pause is not a slow frame.
+- **1% low** = the mean frame time of the slowest `ceil(n / 100)` frames of
+  the last 10 s, as fps (CapFrameX's and Afterburner's "1% low average"):
+  the 6 slowest frames at 60 fps, the 12 slowest at 120.
+- **Updates** every 0.5 s. The graph's columns are scaled to three times
+  the median frame time (a faint line at the median): green up to 1.5×,
+  amber to 2.5×, red above.
+- **Where**: `top-left`, `top-right`, `bottom-left`, `bottom-right`: 24
+  pixels in from that corner of the main screen (8 font pixels); while the
+  touch overlay shows, it slides along the edge until it is clear of every
+  control (×1.2 of its outline, which also covers the stick's knob), e.g.
+  between L2 and the pause button. `companion`: on the second screen,
+  bottom right below the pad's controls, or in the race map's side panel
+  above its buttons (the portrait map: between the standings and the
+  buttons, smaller); without a second screen it goes top right.
+- **Cost**: on the AYN Thor, 2–3.5 µs a frame on the engine thread
+  (recording the frame, the rebuild every 0.5 s, placing the 74 quads; the
+  app logs it every 30 s: `fps readout: … us per frame`, tag `ssx3`), about
+  0.02 % of a 60 Hz frame. The BRA2 race with `RUSTDROID_STATS=1` ran the
+  same with and without it (59.9 fps, p50 16.65 / 16.66 ms, p99 19.8 /
+  19.7 ms over 10–60 s). On the host (release build) it is about 0.2 µs a
+  frame, the rebuild at most about 30 µs.
+
 ### Settings (`settings.cfg` in the save folder)
 
 | Key | Default | |
@@ -140,6 +178,7 @@ the display.
 | `RUSTDROID_TOUCH_OPACITY` (percent; or `TOUCH_OPACITY` 0.1–1) | `50` | 10–100 |
 | `RUSTDROID_TOUCH_SCALE` (percent; or `TOUCH_SCALE` 0.5–2) | `100` | 50–200 (the companion pad only shrinks) |
 | `RUSTDROID_DUAL_SCREEN` (or `DUAL_SCREEN`) | `auto` | `off`: never use a second screen for the pad or map |
+| `RUSTDROID_FPS` | `off` | `top-left`, `top-right`, `bottom-left`, `bottom-right`, `companion` (the FPS readout) |
 | `PERF_LOG` | `10` | seconds between pacing lines in logcat, `0` off |
 
 Push one with:
@@ -158,4 +197,10 @@ merge rule, layouts fitting their surfaces without overlapping, face
 buttons by position, press/release/slide, multi-touch, stick deflection and
 clamping, the 8-way d-pad, the pause button firing once per touch, the
 stick/d-pad toggle, ignored (revealing) pointers, auto-hide, the companion
-taking the pad, glyph bits.
+taking the pad, glyph bits. The FPS readout (`fps.rs`): steady 60 and
+120 Hz, the 1% low's definition (slowest hundredth, rounding up, under 100
+frames), hitches leaving the 10 s window, the 0.5 s cadence, the readout
+inside its box, every corner of the main screen clear of the overlay at
+1920×1080, 2400×1080 and 1280×720 for every touch size and both left
+controls, the companion pad (both designs), and the race map (both
+orientations, both views, both styles: nothing drawn under it).

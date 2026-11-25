@@ -19,8 +19,15 @@
 //! the pad while a race is on (`RUSTDROID_COMPANION=map`, the default), and
 //! the pad in the menus. A `MAP` chip on the pad and a `PAD` button on the
 //! map switch for good; the physical controls work either way.
+//!
+//! The FPS readout (`RUSTDROID_FPS`, [`crate::fps`]) is drawn here too: in a
+//! corner of the main screen, clear of the overlay's controls, or on the
+//! companion screen (below the pad, or in the map's panel).
 
-use crate::input::touch::{Event, Screen, Touch, TouchPad};
+use std::time::{Duration, Instant};
+
+use crate::fps::{self, Look, Meter, Position as FpsPosition};
+use crate::input::touch::{Event, LeftMode, Screen, Touch, TouchPad};
 use crate::input::PadState;
 use crate::map::canvas::{PixelCanvas, QuadCanvas};
 use crate::map::{self, Action, LiveMap, Style as MapStyle};
@@ -67,6 +74,77 @@ pub struct OnScreen {
     map_pointers: Vec<i32>,
     /// The companion showed the map when last drawn.
     showed_map: bool,
+    /// The FPS readout (`RUSTDROID_FPS` not off).
+    fps: Option<FpsView>,
+}
+
+/// What the main screen's readout spot depends on: the surface size,
+/// whether the overlay shows, and its left control (stick or d-pad).
+type SpotKey = (f32, f32, bool, LeftMode);
+
+/// The FPS readout's state: the statistics and what was last built.
+#[derive(Debug, Default)]
+struct FpsView {
+    meter: Meter,
+    /// The readout's quads at the origin for the main and the companion
+    /// screen: (meter generation, font pixel, quads).
+    built: [Option<(u64, f32, Vec<Quad>)>; 2],
+    /// The main screen's spot, and what it was found for.
+    spot: Option<(SpotKey, fps::Rect)>,
+    /// Its own cost on the engine thread (recording, building, placing),
+    /// logged every [`FpsView::LOG_EVERY`]: time, frames and updates since
+    /// `since`.
+    cost: Duration,
+    frames: u32,
+    updates: u32,
+    since: Option<Instant>,
+}
+
+impl FpsView {
+    const LOG_EVERY: Duration = Duration::from_secs(30);
+
+    /// The quads for screen `i` at font pixel `p`, built again when the
+    /// numbers changed (none before the first numbers).
+    fn quads(&mut self, i: usize, p: f32, look: Look) -> Option<&[Quad]> {
+        let r = *self.meter.readout()?;
+        let generation = self.meter.generation();
+        let fresh = matches!(&self.built[i], Some((g, bp, _)) if *g == generation && *bp == p);
+        if !fresh {
+            let mut q = match self.built[i].take() {
+                Some((_, _, mut q)) => {
+                    q.clear();
+                    q
+                }
+                None => Vec::with_capacity(96),
+            };
+            fps::build(&mut q, &r, p, look);
+            self.built[i] = Some((generation, p, q));
+        }
+        self.built[i].as_ref().map(|b| b.2.as_slice())
+    }
+
+    fn log_cost(&mut self) {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        if since.elapsed() < Self::LOG_EVERY || self.frames == 0 {
+            return;
+        }
+        let quads = self.built.iter().flatten().map(|b| b.2.len()).max();
+        log::info!(
+            "fps readout: {:.2} us per frame over {} frames ({} updates), {} quads; {}",
+            self.cost.as_secs_f64() * 1e6 / self.frames as f64,
+            self.frames,
+            self.updates,
+            quads.unwrap_or(0),
+            self.meter
+                .readout()
+                .map(|r| format!("fps {:.1}, 1% low {:.1}, {:.2} ms", r.fps, r.low, r.ms))
+                .unwrap_or_default()
+        );
+        self.cost = Duration::ZERO;
+        self.frames = 0;
+        self.updates = 0;
+        self.since = Some(Instant::now());
+    }
 }
 
 impl OnScreen {
@@ -87,7 +165,95 @@ impl OnScreen {
             map: LiveMap::new(opts.map_view, opts.map_style, None),
             map_pointers: Vec::new(),
             showed_map: false,
+            fps: (opts.fps != FpsPosition::Off).then(FpsView::default),
         }
+    }
+
+    /// An image went to the main screen at `t` (seconds), `dt` after the one
+    /// before: the FPS readout's numbers.
+    pub fn fps_frame(&mut self, t: f64, dt: Duration) {
+        let on_companion = self.fps_on_companion();
+        let Some(f) = self.fps.as_mut() else { return };
+        let start = Instant::now();
+        if f.meter.frame(t, dt.as_secs_f32() * 1e3) {
+            f.updates += 1;
+            if on_companion {
+                self.companion_dirty = true;
+            }
+        }
+        f.frames += 1;
+        f.cost += start.elapsed();
+        f.log_cost();
+    }
+
+    /// The FPS readout is on the companion screen.
+    fn fps_on_companion(&self) -> bool {
+        self.fps.is_some() && self.opts.fps == FpsPosition::Companion && self.companion.is_some()
+    }
+
+    /// The FPS readout over the game, in its corner and clear of the
+    /// overlay's controls while they show.
+    fn fps_main(&mut self, out: &mut Vec<Quad>) {
+        let visible = self.overlay_visible();
+        let Some(corner) = self.opts.fps.main_corner(self.companion.is_some()) else {
+            return;
+        };
+        let (Some(f), Some(pad)) = (self.fps.as_mut(), self.main.as_ref()) else {
+            return;
+        };
+        let start = Instant::now();
+        let (w, h) = pad.layout().size;
+        let p = fps::font_px(w, h);
+        let key = (w, h, visible, pad.left_mode());
+        let spot = match f.spot {
+            Some((k, r)) if k == key => r,
+            _ => {
+                let avoid = if visible {
+                    fps::obstacles(pad.layout(), 0.0)
+                } else {
+                    Vec::new()
+                };
+                let r = fps::place(corner, fps::size(p), (w, h), 8.0 * p, &avoid);
+                f.spot = Some((key, r));
+                r
+            }
+        };
+        if let Some(q) = f.quads(0, p, Look::Overlay) {
+            fps::place_quads(out, q, spot[0], spot[1]);
+        }
+        f.cost += start.elapsed();
+    }
+
+    /// The FPS readout on the companion screen: in the map's panel, or
+    /// below the pad's controls.
+    fn fps_companion(&mut self, out: &mut Vec<Quad>) {
+        if !self.fps_on_companion() {
+            return;
+        }
+        let map = self.showed_map;
+        let (Some(f), Some(pad)) = (self.fps.as_mut(), self.companion.as_ref()) else {
+            return;
+        };
+        let start = Instant::now();
+        let (w, h) = pad.layout().size;
+        let (p, spot) = if map {
+            fps::fit_in(fps::map_slot(w, h), fps::font_px(w, h))
+        } else {
+            let p = fps::font_px(w, h);
+            let avoid = fps::obstacles(pad.layout(), 0.0);
+            let r = fps::place(
+                fps::Corner::BottomRight,
+                fps::size(p),
+                (w, h),
+                4.0 * p,
+                &avoid,
+            );
+            (p, r)
+        };
+        if let Some(q) = f.quads(1, p, Look::Panel) {
+            fps::place_quads(out, q, spot[0], spot[1]);
+        }
+        f.cost += start.elapsed();
     }
 
     /// Where the map keeps trajectory outlines (app storage).
@@ -275,7 +441,7 @@ impl OnScreen {
     }
 
     /// What to draw over the game.
-    pub fn main_quads(&self, out: &mut Vec<Quad>) {
+    pub fn main_quads(&mut self, out: &mut Vec<Quad>) {
         let Some(p) = self.main.as_ref() else { return };
         if self.paused {
             let (w, h) = p.layout().size;
@@ -284,6 +450,7 @@ impl OnScreen {
         if self.overlay_visible() {
             ui::pad(out, p, self.style(), self.paused);
         }
+        self.fps_main(out);
     }
 
     /// What the companion screen shows: quads, and for the map's Pixel
@@ -299,11 +466,12 @@ impl OnScreen {
         self.showed_map = self.companion_shows_map();
         if !self.showed_map {
             ui::pad(out, p, self.style(), self.paused);
+            self.fps_companion(out);
             return CompanionFrame::Quads;
         }
         let (w, h) = p.layout().size;
         self.map.paused = self.paused;
-        match self.map.style {
+        let frame = match self.map.style {
             MapStyle::Outline => {
                 map::draw::draw(&self.map, &mut QuadCanvas { out }, w, h);
                 CompanionFrame::Quads
@@ -322,7 +490,10 @@ impl OnScreen {
                 map::draw::draw(&self.map, c, w, h);
                 CompanionFrame::Pixels
             }
-        }
+        };
+        // Over the map (quads go over the pixel image too).
+        self.fps_companion(out);
+        frame
     }
 
     fn style(&self) -> Style {

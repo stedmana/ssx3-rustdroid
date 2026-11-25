@@ -144,6 +144,15 @@ class SettingsActivity : Activity() {
             listOf("" to "100%", "75" to "75%", "125" to "125%", "150" to "150%"),
         ),
         Choice(
+            "RUSTDROID_FPS", "Show FPS",
+            "Frame rate, 1% low and frame time of the main screen, with a small frame-time graph. " +
+                "Second screen: shown there (AYN Thor), or top right without one.",
+            listOf(
+                "" to "Off", "top-left" to "Top left", "top-right" to "Top right",
+                "bottom-left" to "Bottom left", "bottom-right" to "Bottom right", "companion" to "Second screen",
+            ),
+        ),
+        Choice(
             "RUSTDROID_DUAL_SCREEN", "Second screen",
             "Use a second display (AYN Thor) for the touch pad and map.",
             listOf("" to "Auto", "off" to "Off"),

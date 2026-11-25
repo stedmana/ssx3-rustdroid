@@ -165,7 +165,9 @@ The launcher's **Settings** screen writes `settings.cfg`, which the game reads
 when it starts (so changes apply at the next start): game rate (60/120 Hz),
 render resolution, aspect ratio, field of view, anti-aliasing, ambient
 occlusion, bloom, snow sparkle, experimental real-time lighting, texture packs,
-intro movies, a second player, touch-control options, the race map. Every ssx3-decomp option
+intro movies, a second player, touch-control options, an FPS counter (frame
+rate, 1% low and frame time, in a corner or on the second screen), the race
+map. Every ssx3-decomp option
 (`SSX3_*`) also works in the file. Full list and format:
 [docs/settings.md](docs/settings.md).
 

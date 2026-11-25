@@ -92,7 +92,8 @@ They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
 | Key | Status | Values (default first) | Meaning |
 | --- | --- | --- | --- |
 | `RUSTDROID_MATCH_REFRESH` | **used** (M4) | unset = on, `0` | Ask the display for the game rate: `Surface.setFrameRate(SSX3_TICK_HZ, FIXED_SOURCE, CHANGE_FRAME_RATE_ALWAYS)` and `preferredDisplayModeId` = the mode at (or a multiple of) the game rate. The rate the display then runs at goes to `Engine::set_display_hz`. |
-| `RUSTDROID_SHOW_FPS` | reserved | unset = off, `1` | An FPS / frame-time overlay (not implemented yet; not on the settings screen; `RUSTDROID_STATS` logs fps). |
+| `RUSTDROID_FPS` | **used** | unset = `off`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `companion` | The FPS readout ("Show FPS" on the settings screen): the main screen's frame rate, 1% low (the slowest 1 % of the last 10 s's frames, averaged) and frame time, with a frame-time graph, in a corner of the main screen (clear of the touch controls) or on the second screen (`companion`; top right without one). `fps.rs`, [controls.md](controls.md#fps-readout). |
+| `RUSTDROID_SHOW_FPS` | older name | unset = off, `1` | The reserved switch it replaces: `1` = `RUSTDROID_FPS=top-left` when that is unset. |
 | `RUSTDROID_TOUCH` | **used** (M3) | unset = `auto`, `on`, `off` | Touch controls; `auto` hides them while a gamepad is in use (older name: `TOUCH_CONTROLS`). |
 | `RUSTDROID_TOUCH_OPACITY` | **used** (M3) | unset = 50, `10`..`100` | Touch controls' opacity in percent (older name: `TOUCH_OPACITY`, 0.1–1). |
 | `RUSTDROID_TOUCH_SCALE` | **used** (M3) | unset = 100, `50`..`200` | Touch controls' size in percent (older name: `TOUCH_SCALE`, 0.5–2). |
@@ -109,9 +110,9 @@ They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
 | `RUSTDROID_MAP_FPS` | **used** (M7) | unset = 30, `5`..`60` | Race map reads and redraws per second. |
 | `RUSTDROID_INPUT` | **used** (M5, measurements) | unset = none | Scripted pad 1 presses by frame, the headless runner's `SSX3_INPUT` format, or `@/path/file` (e.g. `scripts/bra2_input.txt` pushed to the device). |
 
-The reserved keys are already on the settings screen (section "Controls and
-screens") so their values are stored; the features that read them come with
-M3. Read them in Rust with `Settings::get(frontend::TOUCH)` etc.
+The touch, second-screen and FPS keys are on the settings screen (section
+"Controls and screens"). Read them in Rust with `Settings::get(frontend::TOUCH)`
+etc.; the game reads them once at start (`options.rs`).
 
 ## What is not in this file
 

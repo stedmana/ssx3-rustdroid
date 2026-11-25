@@ -1,8 +1,9 @@
 //! Frame statistics for performance work (`RUSTDROID_STATS=1`).
 //!
 //! The engine thread only records: per presented image the time since the
-//! last one and the game's share ([`Recorder::presented`]), and the CPU it
-//! ran on (`sched_getcpu`). Everything else happens on a monitor thread
+//! last one (its [`crate::fps::PresentClock`], which the FPS readout reads
+//! too) and the game's share ([`Recorder::presented`]), and the CPU it ran
+//! on (`sched_getcpu`). Everything else happens on a monitor thread
 //! ([`crate::sched::Monitor`]), which every [`EVERY`] logs one `stats:` line
 //! (tag `ssx3`) with:
 //!
@@ -46,7 +47,6 @@ struct Window {
 /// The engine thread's side.
 pub struct Recorder {
     window: Arc<Mutex<Window>>,
-    last: Option<Instant>,
     game: Duration,
     vsyncs: u64,
 }
@@ -58,27 +58,26 @@ impl Recorder {
         self.vsyncs += vsyncs as u64;
     }
 
-    /// An image went to the screen.
-    pub fn presented(&mut self) {
-        let now = Instant::now();
+    /// An image went to the screen, `dt` after the one before (none: the
+    /// first after a start or a pause).
+    pub fn presented(&mut self, dt: Option<Duration>) {
         let cpu = unsafe { libc::sched_getcpu() };
         let mut w = self.window.lock().unwrap();
-        if let Some(last) = self.last {
-            w.frames.push((now - last).as_secs_f32() * 1e3);
+        if let Some(dt) = dt {
+            w.frames.push(dt.as_secs_f32() * 1e3);
             w.game.push(self.game.as_secs_f32() * 1e3);
         }
         w.vsyncs += self.vsyncs;
         if (0..16).contains(&cpu) {
             w.cpus[cpu as usize] += 1;
         }
-        self.last = Some(now);
         self.game = Duration::ZERO;
         self.vsyncs = 0;
     }
 
-    /// The next image does not follow the last one (a pause).
+    /// The next image does not follow the last one (a pause; the clock
+    /// starts over too).
     pub fn restart(&mut self) {
-        self.last = None;
         self.game = Duration::ZERO;
         self.vsyncs = 0;
     }
@@ -104,7 +103,6 @@ pub fn pair(renderer: Option<Renderer>) -> (Recorder, Reporter) {
     (
         Recorder {
             window: window.clone(),
-            last: None,
             game: Duration::ZERO,
             vsyncs: 0,
         },
