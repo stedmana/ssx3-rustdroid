@@ -10,15 +10,15 @@ internal files folder (the save root):
   (or `cat`/`sed`).
 - **Who reads it:** the `:game` process, once, at boot
   (`crates/ssx3-rustdroid/src/settings.rs`); `SsxActivity` (`GameHost.kt`)
-  also reads `SSX3_TICK_HZ` and `RUSTDROID_MATCH_REFRESH` for the display
-  rate. **Changes apply at the next game start** (the engine's settings are
+  also reads `RUSTDROID_FRAME_RATE` (or a legacy `SSX3_TICK_HZ`) and
+  `RUSTDROID_MATCH_REFRESH` for the display rate. **Changes apply at the next game start** (the engine's settings are
   process-wide; quit the game by removing it from Recents).
 
 ## Format
 
 ```
 # comments start with '#'
-SSX3_TICK_HZ=120
+RUSTDROID_FRAME_RATE=120
 SSX3_TEX_REPLACE="/storage/emulated/0/Android/data/io.github.stedmana.ssx3rustdroid/files/My Pack"
 SSX3_AO=
 ```
@@ -44,7 +44,7 @@ file. The settings screen offers these:
 
 | Key | Screen | Values (default first) | Notes |
 | --- | --- | --- | --- |
-| `SSX3_TICK_HZ` | Game rate | unset = 60, `120` | Experimental upstream. Also picks the display rate (below). |
+| `SSX3_TICK_HZ` | (not on the screen) | unset = the frame rate | The engine's tick rate. The app sets it from `RUSTDROID_FRAME_RATE` (below) before boot; a value in the file wins over that (experiments: `SSX3_TICK_HZ=60` with `RUSTDROID_FRAME_RATE=120` runs a 60 Hz game on a 120 Hz screen). The old settings screen's "Game rate" row wrote it; the screen moves such a value to `RUSTDROID_FRAME_RATE`. |
 | `SSX3_CATCHUP` | Keep speed when slow | unset = on, `0` | Extra game updates when the phone falls behind; keeps the AAudio stream fed. |
 | `SSX3_SKIP_MOVIES` | Intro movies | unset = skip (the app's default), `0` = play | |
 | `SSX3_PAD2` | Second player | unset = off, `1` | Pad 2 (a second controller). |
@@ -92,7 +92,8 @@ They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
 
 | Key | Status | Values (default first) | Meaning |
 | --- | --- | --- | --- |
-| `RUSTDROID_MATCH_REFRESH` | **used** (M4) | unset = on, `0` | Ask the display for the game rate: `Surface.setFrameRate(SSX3_TICK_HZ, FIXED_SOURCE, CHANGE_FRAME_RATE_ALWAYS)` and `preferredDisplayModeId` = the mode at (or a multiple of) the game rate. The rate the display then runs at goes to `Engine::set_display_hz`. |
+| `RUSTDROID_FRAME_RATE` | **used** (M8) | unset = 60, `120` | On the screen ("Game" → Frame rate). The game's frame rate: `SsxActivity` asks the display for it (below), the engine's tick rate `SSX3_TICK_HZ` is set to it before boot (`settings::frame_rate`), and FIFO presentation follows the display. 120 needs a 120 Hz screen that the system lets the app switch to: Android 13 caps an app's request at the system's peak refresh rate (`settings get system peak_refresh_rate`; on the AYN Thor, the display settings' refresh rate). The game's tick rate is fixed at boot, so before boot the engine waits (at most 2.5 s, about 0.5 s on the Thor) for the display to actually switch; when it does not (the modes or the peak setting say 60, or a vendor policy ignores the request), the game runs at 60 and a toast says so. Experimental: [m8-120fps.md](m8-120fps.md) has the measurements and what still runs on 60 Hz timing. Other values are read as the offered rate at or below (90 → 60). |
+| `RUSTDROID_MATCH_REFRESH` | **used** (M4) | unset = on, `0` | Ask the display for the frame rate: `Surface.setFrameRate(rate, FIXED_SOURCE, CHANGE_FRAME_RATE_ALWAYS)` and `preferredDisplayModeId` = the mode at (or a multiple of) the frame rate. The rate the display then runs at goes to `Engine::set_display_hz`. Off: no requests, and the frame rate cannot be above the display's current rate. |
 | `RUSTDROID_FPS` | **used** | unset = `off`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `companion` | The FPS readout ("Show FPS" on the settings screen): the main screen's frame rate, 1% low (the slowest 1 % of the last 10 s's frames, averaged) and frame time, with a frame-time graph, in a corner of the main screen (clear of the touch controls) or on the second screen (`companion`; top right without one). `fps.rs`, [controls.md](controls.md#fps-readout). |
 | `RUSTDROID_SHOW_FPS` | older name | unset = off, `1` | The reserved switch it replaces: `1` = `RUSTDROID_FPS=top-left` when that is unset. |
 | `RUSTDROID_TOUCH` | **used** (M3) | unset = `auto`, `on`, `off` | Touch controls; `auto` hides them while a gamepad is in use (older name: `TOUCH_CONTROLS`). |

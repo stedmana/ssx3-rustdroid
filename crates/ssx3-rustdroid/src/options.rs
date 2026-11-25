@@ -5,6 +5,7 @@
 //!
 //! | Key | Values (default first) | Meaning |
 //! | --- | --- | --- |
+//! | `RUSTDROID_FRAME_RATE` | `60`, `120` | The frame rate: display mode, the engine's tick rate and pacing; read before boot by [`crate::settings::frame_rate`], not here. |
 //! | `RUSTDROID_TOUCH` (or `TOUCH_CONTROLS`) | `auto`, `on`, `off` | The on-screen pad over the game. `auto`: shown until a gamepad or keyboard is used, shown again by a touch, and never while the pad is on a second screen. |
 //! | `RUSTDROID_TOUCH_OPACITY` (percent, or `TOUCH_OPACITY` 0.1–1) | `50` | How opaque the on-screen pad is. |
 //! | `RUSTDROID_TOUCH_SCALE` (percent, or `TOUCH_SCALE` 0.5–2) | `100` | How large the on-screen pad is (the companion screen's pad only shrinks). |

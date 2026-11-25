@@ -56,9 +56,11 @@ class SettingsActivity : Activity() {
     private val layout: List<Any> = listOf(
         Section("Game"),
         Choice(
-            "SSX3_TICK_HZ", "Game rate",
-            "Game updates per second. 120 Hz is smoother on 120 Hz screens but experimental and needs a fast phone.",
-            listOf("" to "60 Hz", "120" to "120 Hz (experimental)"),
+            "RUSTDROID_FRAME_RATE", "Frame rate",
+            "120 fps: the game updates 120 times a second on a 120 Hz screen (no interpolation). Experimental: " +
+                "needs a fast phone and the system's refresh rate at 120 Hz; some effects still run at 60 Hz timing " +
+                "(docs/m8-120fps.md). Falls back to 60 when the screen stays at 60 Hz.",
+            listOf("" to "60 fps", "120" to "120 fps (experimental)"),
         ),
         Choice(
             "SSX3_CATCHUP", "Keep speed when slow",
@@ -106,8 +108,8 @@ class SettingsActivity : Activity() {
             listOf("" to "16x", "1" to "Off", "2" to "2x", "4" to "4x", "8" to "8x"),
         ),
         Choice(
-            "RUSTDROID_MATCH_REFRESH", "Match the display to the game rate",
-            "Ask the screen for 60 Hz or 120 Hz to match the game rate (Android 11+, screens that support it).",
+            "RUSTDROID_MATCH_REFRESH", "Match the display to the frame rate",
+            "Ask the screen for 60 Hz or 120 Hz to match the frame rate (Android 11+, screens that support it).",
             listOf("" to "On", "0" to "Off"),
         ),
         Section("Modern graphics", "Off by default: they cost GPU time on a phone."),
@@ -184,6 +186,7 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        migrate()
         values = SettingsFile.read(this)
         val pad = dp(20)
         val column = LinearLayout(this).apply {
@@ -303,6 +306,24 @@ class SettingsActivity : Activity() {
             values = SettingsFile.read(this)
         } catch (e: Exception) {
             Toast.makeText(this, "Cannot save the settings: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * The old "Game rate" row wrote `SSX3_TICK_HZ`; the frame rate row
+     * (`RUSTDROID_FRAME_RATE`) now sets it, with the display. Move a value the
+     * old row wrote, so the two cannot disagree.
+     */
+    private fun migrate() {
+        val v = SettingsFile.read(this)
+        val tick = v["SSX3_TICK_HZ"] ?: return
+        if (v.containsKey("RUSTDROID_FRAME_RATE") || tick !in setOf("", "60", "120")) return
+        try {
+            SettingsFile.write(
+                this,
+                mapOf("RUSTDROID_FRAME_RATE" to tick.takeIf { it == "120" }, "SSX3_TICK_HZ" to null),
+            )
+        } catch (_: Exception) {
         }
     }
 

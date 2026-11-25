@@ -105,6 +105,76 @@ pub fn app_defaults(s: &mut Settings) {
     add_defaults(s, APP_DEFAULTS);
 }
 
+/// The frame rate the game runs at ([`frame_rate`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameRate {
+    /// What the settings ask for (`RUSTDROID_FRAME_RATE`, else a legacy
+    /// `SSX3_TICK_HZ`, else 60).
+    pub requested: u32,
+    /// The display rate the app asks for: `requested`, or 60 when the
+    /// display cannot show it.
+    pub display: u32,
+    /// The engine's tick rate (`SSX3_TICK_HZ`): `display`, unless the file
+    /// sets `SSX3_TICK_HZ` itself.
+    pub tick: u32,
+}
+
+/// The frame rates the app offers (`RUSTDROID_FRAME_RATE`); anything else in
+/// the file is read as the nearest one at or below it. Phones with 120 Hz
+/// screens switch between 60 and 120 (the AYN Thor has no 90 Hz mode), and
+/// the game is smooth only at a whole fraction of the refresh rate.
+pub const FRAME_RATES: &[u32] = &[60, 120];
+
+/// Work out the frame rate (`RUSTDROID_FRAME_RATE`, `docs/m8-120fps.md`) and
+/// set the engine's tick rate to it: `SSX3_TICK_HZ` goes in the app's
+/// defaults, below the file, so an `SSX3_TICK_HZ` in the file still wins.
+///
+/// `display_max`: the highest refresh rate the screen can be switched to
+/// (`SsxActivity`, through [`crate::bridge`] when on Android; `None`: not
+/// known). A rate the screen cannot show falls back to 60: a 120 Hz game on a
+/// 60 Hz screen runs two updates per image for no gain and twice the CPU.
+/// At 60 nothing is added, so the engine runs exactly as before.
+pub fn frame_rate(s: &mut Settings, display_max: Option<f32>) -> FrameRate {
+    let parse = |key: &str| parse_rate(s, key);
+    let requested = requested_frame_rate(s);
+    let display = match display_max {
+        Some(max) if requested > 60 && (requested as f32) > max * 1.01 => 60,
+        _ => requested,
+    };
+    let tick = match s.in_file("SSX3_TICK_HZ") {
+        true => parse("SSX3_TICK_HZ").unwrap_or(60),
+        false => display,
+    };
+    if tick != 60 && !s.in_file("SSX3_TICK_HZ") {
+        s.defaults().insert("SSX3_TICK_HZ".into(), tick.to_string());
+    }
+    FrameRate {
+        requested,
+        display,
+        tick,
+    }
+}
+
+/// The frame rate the settings ask for: `RUSTDROID_FRAME_RATE` (read as the
+/// offered rate at or below it), else a legacy `SSX3_TICK_HZ`, else 60.
+pub fn requested_frame_rate(s: &Settings) -> u32 {
+    parse_rate(s, frontend::FRAME_RATE)
+        .map(|n| FRAME_RATES.iter().copied().rfind(|&r| r <= n).unwrap_or(60))
+        .or_else(|| parse_rate(s, "SSX3_TICK_HZ"))
+        .unwrap_or(60)
+}
+
+fn parse_rate(s: &Settings, key: &str) -> Option<u32> {
+    let v = s.get(key)?;
+    match v.trim().parse::<u32>() {
+        Ok(n) if (30..=480).contains(&n) => Some(n),
+        _ => {
+            log::warn!("{key}={v}: a frame rate (60 or 120)");
+            None
+        }
+    }
+}
+
 fn add_defaults(s: &mut Settings, defaults: &[(&str, &str)]) {
     for (k, v) in defaults {
         s.defaults()
@@ -116,7 +186,11 @@ fn add_defaults(s: &mut Settings, defaults: &[(&str, &str)]) {
 /// The front end's own keys (`docs/settings.md`). Switches are `1`/`0`;
 /// unset is the default.
 pub mod frontend {
-    /// Ask the display for the game rate (60 or 120 Hz): `Surface.setFrameRate`
+    /// The frame rate: `60` (default) or `120` (a 120 Hz screen): the
+    /// display mode the app asks for, the engine's tick rate
+    /// (`SSX3_TICK_HZ`) and the present pacing ([`super::frame_rate`]).
+    pub const FRAME_RATE: &str = "RUSTDROID_FRAME_RATE";
+    /// Ask the display for the frame rate (60 or 120 Hz): `Surface.setFrameRate`
     /// and a matching display mode. Default on.
     pub const MATCH_REFRESH: &str = "RUSTDROID_MATCH_REFRESH";
     /// The FPS readout (`fps.rs`): `off` (default), `top-left`,
@@ -163,6 +237,7 @@ pub mod frontend {
     pub const MAP_FPS: &str = "RUSTDROID_MAP_FPS";
     /// Every front-end key.
     pub const ALL: &[&str] = &[
+        FRAME_RATE,
         VK_DRIVER,
         VK_DRIVER_ENV,
         COMPANION,
@@ -377,6 +452,55 @@ mod tests {
         );
         app_defaults(&mut s);
         assert_eq!(s.get("SSX3_GPU_VU_SKIP").as_deref(), Some("mat1"));
+    }
+
+    #[test]
+    fn frame_rate_sets_the_tick_rate() {
+        let fr = |text: &str, max: Option<f32>| {
+            let mut s = Settings::from_text(text);
+            let r = frame_rate(&mut s, max);
+            (r.requested, r.display, r.tick, s.get("SSX3_TICK_HZ"))
+        };
+        // Default: 60, and the engine's own default stays untouched.
+        assert_eq!(fr("", None), (60, 60, 60, None));
+        assert_eq!(
+            fr("RUSTDROID_FRAME_RATE=60\n", Some(120.0)),
+            (60, 60, 60, None)
+        );
+        // 120 on a 120 Hz screen.
+        assert_eq!(
+            fr("RUSTDROID_FRAME_RATE=120\n", Some(120.00001)),
+            (120, 120, 120, Some("120".into()))
+        );
+        assert_eq!(fr("RUSTDROID_FRAME_RATE=120\n", None).2, 120);
+        // A screen that stays at 60: back to 60.
+        assert_eq!(
+            fr("RUSTDROID_FRAME_RATE=120\n", Some(60.0)),
+            (120, 60, 60, None)
+        );
+        // Other values: the offered rate at or below.
+        assert_eq!(fr("RUSTDROID_FRAME_RATE=144\n", Some(144.0)).1, 120);
+        assert_eq!(fr("RUSTDROID_FRAME_RATE=90\n", Some(120.0)).1, 60);
+        assert_eq!(fr("RUSTDROID_FRAME_RATE=fast\n", Some(120.0)).1, 60);
+        // The old settings screen's SSX3_TICK_HZ: the frame rate when
+        // RUSTDROID_FRAME_RATE is unset, and the tick rate whatever it is.
+        assert_eq!(
+            fr("SSX3_TICK_HZ=120\n", Some(120.0)),
+            (120, 120, 120, Some("120".into()))
+        );
+        assert_eq!(
+            fr("RUSTDROID_FRAME_RATE=120\nSSX3_TICK_HZ=60\n", Some(120.0)),
+            (120, 120, 60, Some("60".into()))
+        );
+        assert_eq!(
+            fr("RUSTDROID_FRAME_RATE=120\nSSX3_TICK_HZ=90\n", Some(120.0)),
+            (120, 120, 90, Some("90".into()))
+        );
+        // An empty SSX3_TICK_HZ in the file restores the engine's default.
+        assert_eq!(
+            fr("RUSTDROID_FRAME_RATE=120\nSSX3_TICK_HZ=\n", Some(120.0)),
+            (120, 120, 60, None)
+        );
     }
 
     #[test]

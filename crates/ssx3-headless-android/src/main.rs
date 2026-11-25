@@ -42,6 +42,7 @@ mod png;
 mod racemap;
 mod run;
 mod script;
+mod slewprobe;
 
 /// Stack of the engine thread.
 const ENGINE_STACK: usize = 64 << 20;

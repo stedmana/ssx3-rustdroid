@@ -29,6 +29,18 @@ object NativeBridge {
     @JvmStatic external fun setDisplayHz(hz: Float)
 
     /**
+     * The fastest refresh rate the game's display can be switched to (call
+     * before the native code starts): a frame rate above it falls back to 60.
+     */
+    @JvmStatic external fun setDisplayMaxHz(hz: Float)
+
+    /**
+     * The frame rate the game runs at, decided before boot (0: not yet): the
+     * requested one, or 60 when the display did not switch.
+     */
+    @JvmStatic external fun frameRate(): Int
+
+    /**
      * Check the disc image behind [fd] (borrowed: the caller closes it):
      * `key=value` lines (`code`, `ok`, `seekable`, `size`, `message`, and
      * `volume`, `boot`, `sha256` when found). Slow-ish (reads the executable):

@@ -9,6 +9,8 @@
 //! | `setDiscFd(fd)` | `SsxActivity.onCreate`, before the native code starts | the picked disc image ([`take_disc`]): the engine reads it in place ([`crate::iso_source`]) |
 //! | `setAudioFocus(has)` | `SsxActivity`'s `AudioManager` focus listener | [`audio_focus`]: `Engine::audio_suspend` / `audio_resume` |
 //! | `setDisplayHz(hz)` | `SsxActivity`'s display listener (the mode actually in use) | [`take_display_hz`]: `Engine::set_display_hz` |
+//! | `setDisplayMaxHz(hz)` | `SsxActivity.onCreate`, before the native code starts (the fastest mode the app can get) | [`display_max_hz`]: the frame rate's fallback ([`crate::settings::frame_rate`]) |
+//! | `frameRate()` | `SsxActivity`, a few seconds after start | the frame rate decided before boot ([`set_frame_rate`]; 0 until then) |
 //! | `validateDisc(fd)` | the launcher's import check, on a background thread | [`crate::iso9660::validate`], answered as `key=value` lines |
 //!
 //! The library is loaded into the launcher's process too (for
@@ -114,6 +116,62 @@ pub extern "system" fn Java_io_github_stedmana_ssx3rustdroid_NativeBridge_setDis
 ) {
     DISPLAY_HZ.store(hz.to_bits(), Ordering::Relaxed);
     DISPLAY_HZ_SEQ.fetch_add(1, Ordering::Release);
+}
+
+/// Wait (at most `timeout`) until `SsxActivity` reports the display at
+/// `hz` or faster; the rate last reported (`None`: none yet). For the frame
+/// rate, fixed at boot: the system may refuse the app's display mode
+/// request (a peak refresh rate setting, a vendor policy), and only the mode
+/// that takes effect tells.
+pub fn wait_display_hz(hz: f32, timeout: std::time::Duration) -> Option<f32> {
+    let until = std::time::Instant::now() + timeout;
+    loop {
+        let now = Some(f32::from_bits(DISPLAY_HZ.load(Ordering::Relaxed))).filter(|r| *r > 0.0);
+        if now.is_some_and(|r| r >= hz) || std::time::Instant::now() >= until {
+            return now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+static FRAME_RATE: AtomicU32 = AtomicU32::new(0);
+
+/// The frame rate the game runs at, once decided before boot
+/// ([`crate::settings::frame_rate`]).
+pub fn set_frame_rate(hz: u32) {
+    FRAME_RATE.store(hz, Ordering::Relaxed);
+}
+
+/// `NativeBridge.frameRate()`: the frame rate the game runs at (0: not
+/// decided yet). `SsxActivity` asks the display for it and says so when it
+/// is lower than the settings ask for.
+#[no_mangle]
+pub extern "system" fn Java_io_github_stedmana_ssx3rustdroid_NativeBridge_frameRate<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    FRAME_RATE.load(Ordering::Relaxed) as jint
+}
+
+static DISPLAY_MAX_HZ: AtomicU32 = AtomicU32::new(0);
+
+/// The fastest refresh rate the game's display can be switched to, as
+/// `SsxActivity` worked it out before the native code started (`None`: not
+/// told).
+pub fn display_max_hz() -> Option<f32> {
+    Some(f32::from_bits(DISPLAY_MAX_HZ.load(Ordering::Relaxed))).filter(|hz| *hz > 0.0)
+}
+
+/// `NativeBridge.setDisplayMaxHz(hz)`.
+#[no_mangle]
+pub extern "system" fn Java_io_github_stedmana_ssx3rustdroid_NativeBridge_setDisplayMaxHz<
+    'local,
+>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    hz: jfloat,
+) {
+    DISPLAY_MAX_HZ.store(hz.to_bits(), Ordering::Relaxed);
 }
 
 /// `NativeBridge.validateDisc(fd)`: check the image behind `fd` (borrowed:

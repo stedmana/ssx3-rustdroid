@@ -48,9 +48,14 @@ use crate::window::WindowSlot;
 /// Stack of the engine thread.
 pub const STACK: usize = 64 << 20;
 
-/// Game frames presented before a custom Vulkan driver counts as started
-/// (its start marker goes): five seconds at 60 Hz.
-const VK_STARTED_FRAMES: u64 = 300;
+/// Seconds of game images presented before a custom Vulkan driver counts as
+/// started (its start marker goes).
+const VK_STARTED_SECS: u64 = 5;
+
+/// How long the engine waits before boot for the display to switch to a
+/// frame rate above 60 (on the AYN Thor the mode switches about 0.5 s after
+/// start); after that the game runs at 60.
+const DISPLAY_SWITCH_WAIT: Duration = Duration::from_millis(2500);
 
 /// What the session pump tells the engine thread.
 #[derive(Debug)]
@@ -225,6 +230,37 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
         .defaults()
         .insert("SSX3_ISO".into(), iso.display().to_string());
     crate::settings::app_defaults(&mut settings);
+    // RUSTDROID_FRAME_RATE: the engine's tick rate (SSX3_TICK_HZ) before
+    // boot; SsxActivity asks the display for the same rate. The tick rate
+    // cannot change after boot, so above 60 wait for the display to switch:
+    // the system can refuse the request (Android 13's peak refresh rate
+    // vote, a vendor policy) even when the modes and settings allow it.
+    let wanted = crate::settings::requested_frame_rate(&settings);
+    let mut display_max = crate::bridge::display_max_hz();
+    if wanted > 60
+        && settings
+            .get(crate::settings::frontend::MATCH_REFRESH)
+            .as_deref()
+            != Some("0")
+        && display_max.is_none_or(|m| m >= wanted as f32 * 0.99)
+    {
+        let t = Instant::now();
+        let seen = crate::bridge::wait_display_hz(wanted as f32 * 0.99, DISPLAY_SWITCH_WAIT);
+        log::info!(
+            "display at {seen:?} Hz {:.0} ms after asking for {wanted} Hz",
+            t.elapsed().as_secs_f64() * 1e3
+        );
+        display_max = Some(seen.unwrap_or(60.0));
+    }
+    let fr = crate::settings::frame_rate(&mut settings, display_max);
+    crate::bridge::set_frame_rate(fr.display);
+    log::info!(
+        "frame rate {} (asked {}, display up to {:?} Hz), game rate {} Hz",
+        fr.display,
+        fr.requested,
+        display_max,
+        fr.tick
+    );
     // A custom Vulkan driver (RUSTDROID_VK_DRIVER), loaded before the engine
     // creates its device; None: the system driver.
     let vk = crate::vkdriver::prepare(&paths.save_root, &settings);
@@ -550,7 +586,11 @@ impl Runner {
     /// Run the game.
     fn play(&mut self, mut engine: Engine) {
         let start = Instant::now();
-        let mut stats = Stats::new(self.opts.perf_log);
+        // A frame 1.5 game periods late is slow: 25 ms at 60 Hz, 12.5 at 120.
+        let mut stats = Stats::new(
+            self.opts.perf_log,
+            Duration::from_secs_f64(engine.period() * 1.5),
+        );
         // Thread placement, statistics and the ADPF session (`sched.rs`,
         // `perf.rs`).
         crate::sched::engine_thread(self.opts.nice);
@@ -748,7 +788,9 @@ impl Runner {
                         stats.presented();
                         // The driver started: a few seconds of game images
                         // (boot, title) went out on it.
-                        if self.vk.is_some() && engine.frames() >= VK_STARTED_FRAMES {
+                        if self.vk.is_some()
+                            && engine.frames() >= VK_STARTED_SECS * engine.vsync_hz() as u64
+                        {
                             if let Some(vk) = self.vk.take() {
                                 vk.started();
                             }
@@ -787,10 +829,12 @@ impl Runner {
 
 /// Frame pacing, logged every `PERF_LOG` seconds ([`Options::perf_log`]):
 /// presents per second, the time between presents (mean, worst, how many
-/// took longer than 25 ms), the game's and the present's share, and the
-/// engine's own `timing_report`.
+/// took longer than 1.5 game periods), the game's and the present's share,
+/// and the engine's own `timing_report`.
 struct Stats {
     every: Option<Duration>,
+    /// Presents further apart than this count as slow.
+    slow_after: Duration,
     since: Instant,
     vsyncs: u64,
     presents: u64,
@@ -799,15 +843,16 @@ struct Stats {
     last_present: Option<Instant>,
     frame_max: Duration,
     slow: u32,
+    /// The game's update counter and the pacer's catch-up VSyncs when the
+    /// window started (game updates per second: the game's real speed).
+    start_updates: Option<(u32, u64)>,
 }
 
 impl Stats {
-    /// Presents further apart than this count as slow.
-    const SLOW: Duration = Duration::from_millis(25);
-
-    fn new(every: Option<Duration>) -> Self {
+    fn new(every: Option<Duration>, slow_after: Duration) -> Self {
         Self {
             every,
+            slow_after,
             since: Instant::now(),
             vsyncs: 0,
             presents: 0,
@@ -816,12 +861,21 @@ impl Stats {
             last_present: None,
             frame_max: Duration::ZERO,
             slow: 0,
+            start_updates: None,
         }
+    }
+
+    /// `cAppMan +0x1c`, the game updates run (the main loop's count; with
+    /// catch-up several per VSync), and the pacer's catch-up VSyncs.
+    fn updates(engine: &Engine) -> Option<(u32, u64)> {
+        let ram = ssx3_racemap::Ram::new(&engine.cpu().bus.ram);
+        let app = ram.u32(0x004a_5b64).filter(|a| *a != 0)?;
+        Some((ram.u32(app + 0x1c)?, engine.pacer().doubled))
     }
 
     /// Start over (after a pause: the gap is not a slow frame).
     fn restart(&mut self) {
-        *self = Self::new(self.every);
+        *self = Self::new(self.every, self.slow_after);
     }
 
     fn presented(&mut self) {
@@ -829,7 +883,7 @@ impl Stats {
         if let Some(last) = self.last_present {
             let dt = now - last;
             self.frame_max = self.frame_max.max(dt);
-            if dt > Self::SLOW {
+            if dt > self.slow_after {
                 self.slow += 1;
             }
         }
@@ -839,18 +893,29 @@ impl Stats {
 
     fn report(&mut self, engine: &Engine) {
         let Some(every) = self.every else { return };
+        if self.start_updates.is_none() {
+            self.start_updates = Self::updates(engine);
+        }
         let elapsed = self.since.elapsed();
         if elapsed < every || self.vsyncs == 0 {
             return;
         }
         let s = elapsed.as_secs_f64();
+        let updates = match (self.start_updates, Self::updates(engine)) {
+            (Some((u0, d0)), Some((u1, d1))) => format!(
+                "{:.1} game updates/s ({} catch-up VSyncs)",
+                u1.wrapping_sub(u0) as f64 / s,
+                d1 - d0
+            ),
+            _ => "game updates n/a".into(),
+        };
         log::info!(
-            "pacing: {:.1} fps, {:.2} ms/frame (worst {:.1} ms, {} over {} ms); {:.1} VSyncs/s; per VSync {:.2} ms game, {:.2} ms present; {}",
+            "pacing: {:.1} fps, {:.2} ms/frame (worst {:.1} ms, {} over {:.1} ms); {:.1} VSyncs/s, {updates}; per VSync {:.2} ms game, {:.2} ms present; {}",
             self.presents as f64 / s,
             s * 1e3 / self.presents.max(1) as f64,
             self.frame_max.as_secs_f64() * 1e3,
             self.slow,
-            Self::SLOW.as_millis(),
+            self.slow_after.as_secs_f64() * 1e3,
             self.vsyncs as f64 / s,
             self.game.as_secs_f64() * 1e3 / self.vsyncs as f64,
             self.present.as_secs_f64() * 1e3 / self.vsyncs as f64,
