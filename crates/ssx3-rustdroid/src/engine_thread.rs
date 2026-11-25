@@ -643,9 +643,11 @@ impl Runner {
                     }
                 );
             }
-            self.follow_window();
+            let new_window = self.follow_window();
+            let mut resized_now = false;
             if let Some(p) = self.presenter.as_mut() {
                 let resized = p.follow_window();
+                resized_now = resized.is_some();
                 if resized.is_some() || !self.sized {
                     let (w, h) = p.size();
                     engine.set_surface_size(w, h);
@@ -693,6 +695,18 @@ impl Runner {
                 }
             }
             if !self.showing() {
+                // The menu panel is open over a visible game (not hidden): a
+                // new or resized window (back from a system picker) would
+                // stay black, so show the last image there.
+                if self.resumed && crate::bridge::paused() && (new_window || resized_now) {
+                    if let Some(p) = self.presenter.as_mut() {
+                        let image = engine.renderer().and_then(|r| r.present_view());
+                        if let Err(Skipped::Lost) = p.present(image.as_ref(), colour::BLACK, &[])
+                        {
+                            self.presenter = None;
+                        }
+                    }
+                }
                 // In the background: the time away is not a frame.
                 clock.restart();
                 continue;
