@@ -143,6 +143,19 @@ Pixels: with `SSX3_HUD=4:3`, 67 replayed frame dumps (front end, race,
 pause, results, movies) at 1920x1080, the 21 screens of the before/after set
 at 1920x1080 and 2400x1080, and 48 live race shots at both sizes, are byte-identical to the renderer without the patch.
 
+## On a device
+
+Android emulator (1920x1080, arm64 + x86_64 debug APK of this branch, the
+front-end input script `RUSTDROID_INPUT=@…` driving the menus into a race):
+with the default the menus fill the screen and the race HUD is at the
+edges. With `SSX3_HUD=4:3` in `settings.cfg` it is the old centred box with
+pillars. With touch controls shown, the pad's L1/R1 buttons now sit over the
+place and score readouts (see the catalogue).
+
+The AYN Thor check is still to do: this branch's APK has versionCode 54,
+and the Thor had 55 installed (a newer `main`), so `adb install -r` refused
+the downgrade. Install with `adb install -r -d` or from a merged build.
+
 ## Testing it
 
 Frame dumps (`SSX3_FRAME_DUMP=3`) replayed with `gfx_replay` make this quick:
