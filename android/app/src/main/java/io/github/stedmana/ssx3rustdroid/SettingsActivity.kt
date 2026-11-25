@@ -83,8 +83,14 @@ class SettingsActivity : Activity() {
         ),
         Choice(
             "SSX3_ASPECT", "Aspect ratio",
-            "Fill: the 3D view is widened to the screen (the HUD keeps its 4:3 shape). 16:9 and 4:3 keep that shape with bars.",
+            "Fill: the 3D view is widened to the screen. 16:9 and 4:3 keep that shape with bars.",
             listOf("" to "Fill the screen (widescreen)", "16:9" to "16:9", "4:3" to "4:3 (original)"),
+        ),
+        Choice(
+            "SSX3_HUD", "HUD layout",
+            "On a wide screen. Widescreen: the race HUD goes to the screen's edges and menu backgrounds fill the " +
+                "screen, nothing is stretched. 4:3: the HUD and menus stay in a centred 4:3 box.",
+            listOf("" to "Widescreen", "4:3" to "4:3 (original)"),
         ),
         Choice(
             "SSX3_FOV", "Field of view",

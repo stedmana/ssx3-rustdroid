@@ -19,12 +19,32 @@
 //! | `RUSTDROID_MAP_STYLE` | `outline`, `pixel` | The map's first style: smooth outlines, or pixel art. |
 //! | `RUSTDROID_MAP_FPS` | `30` (5-60) | How often the map is redrawn while a race runs. |
 //! | `RUSTDROID_FPS` (or `RUSTDROID_SHOW_FPS=1`: top left) | `off`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `companion` | The FPS readout (fps, 1% low, frame time, a graph; `fps.rs`): a corner of the main screen, or the second screen. |
+//!
+//! Engine keys the settings screen offers go to the engine unchanged (the
+//! engine reads the same file through [`Settings`]); the front end parses
+//! none of them except where it needs them itself. One that changes what
+//! the front end draws over the game: [`HUD`].
 
 use std::time::Duration;
 
 use crate::fps::Position as FpsPosition;
 use crate::map::{Style as MapStyle, View as MapView};
 use crate::settings::Settings;
+
+/// `SSX3_HUD` (`wide` by default, `4:3`): how the engine places the HUD and
+/// menus on a screen wider than 4:3 (patch 0040, `docs/m8-widescreen.md`).
+/// With `wide` the race HUD reaches the screen's corners, so overlays of
+/// the front end's own (touch pad, FPS) should not assume the corners
+/// outside a centred 4:3 box are free.
+pub const HUD: &str = "SSX3_HUD";
+
+/// The HUD layout `SSX3_HUD` asks for: true for `wide` (the default).
+pub fn hud_wide(s: &Settings) -> bool {
+    !matches!(
+        s.get(HUD).as_deref().map(str::trim),
+        Some("4:3" | "43" | "box")
+    )
+}
 
 /// When the on-screen pad shows over the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -270,6 +290,14 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hud_layout() {
+        assert!(hud_wide(&Settings::default()));
+        assert!(hud_wide(&Settings::from_text("SSX3_HUD=wide")));
+        assert!(hud_wide(&Settings::from_text("SSX3_HUD=")));
+        assert!(!hud_wide(&Settings::from_text("SSX3_HUD=4:3")));
+    }
 
     #[test]
     fn defaults_and_values() {
