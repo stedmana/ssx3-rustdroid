@@ -26,7 +26,7 @@ _Drafted 2026-11-23, against ssx3-decomp `869b2ad`._
 - **First proof point, before any app work:** run a headless build on a phone over `adb` and
   check that its RAM after a scripted race is identical to the desktop's.
 
-## Status (2026-11-24)
+## Status (2026-11-24, M8)
 
 | Milestone | State | Record |
 | --- | --- | --- |
@@ -42,6 +42,10 @@ _Drafted 2026-11-23, against ssx3-decomp `869b2ad`._
 | M7 HD texture packs | **done** (desktop, emulator, Thor at 60 fps): PCSX2 packs (e.g. Bl4ckH4nd's HD pack) work as they are, by computing PCSX2's texture names in the renderer (patch 0020); a Texture packs screen (import zip/folder, order, on/off, delete, dumping) | [m7-texture-packs.md](m7-texture-packs.md) |
 | M7 live race map | **done** (emulator, Thor): the second screen shows the course, the riders and the standings during races, read from guest RAM only (`crates/ssx3-racemap`, `src/map/`); course or follow view, outline or pixel style | [m7-live-map.md](m7-live-map.md) |
 | M7 integration | **done**: the four M7 branches merged on `main`; engine patches 0001–0003, 0010, 0020 apply in order on a clean submodule | this table |
+| M8 native widescreen | **done** (desktop, emulator): `SSX3_HUD=wide` (default) puts the race HUD's elements at the screen's edges and lets menu backgrounds, fades and tints fill the screen, renderer only (patch 0040); `4:3` is byte-identical to before | [m8-widescreen.md](m8-widescreen.md) |
+| M8 FPS readout | **done** (Thor): `RUSTDROID_FPS`: fps, 1% low (slowest 1% of frames over 10 s), frame time and a graph, in any corner or on the second screen | [settings.md](settings.md), [controls.md](controls.md) |
+| M8 120 fps | **done as an option** (Thor): `RUSTDROID_FRAME_RATE=120` asks the display for 120 Hz and runs the game at 120 updates a second; patches 0050–0052 fix rider pose speeds, spray fade, air camera swing and chase-camera turning at 120. The Thor holds ~118 fps after the first minute but 68–97 in the busy start, so 60 stays the default | [m8-120fps.md](m8-120fps.md) |
+| M8 map polish | **done** (Thor): riders' faces from the game's character-select pictures (read from the user's disc), a smooth OFL font, thinned side routes, speed-following zoom | [m8-map-polish.md](m8-map-polish.md) |
 | M8 120 fps | **experimental** (branch `frame-rate-120`; Thor, desktop): `RUSTDROID_FRAME_RATE=120` asks the display for 120 Hz and runs the game at a 120 Hz tick rate, with a fallback to 60; patches 0050–0052 fix rider slew rates and camera filters that still ran per tick. On the Thor a race runs at about 118 fps after its busy first minute (68–97 fps there). Default stays 60 | [m8-120fps.md](m8-120fps.md) |
 
 Names changed from the draft below: the repository is `ssx3-rustdroid`
