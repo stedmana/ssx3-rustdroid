@@ -106,7 +106,7 @@ They are listed in `crates/ssx3-rustdroid/src/settings.rs` (`frontend`).
 | `RUSTDROID_NICE` | **used** (M5) | unset = unchanged, `-20`..`19` | The engine thread's nice value. |
 | `RUSTDROID_VK_DRIVER` | **used** (M7) | unset = the system driver, `system`, or a driver id | The Vulkan driver: a package under `files/drivers/<id>/` (the launcher's **GPU driver** screen installs and chooses them; `vkdriver.rs`, [m7-turnip.md](m7-turnip.md)). The game sets it back to unset when the driver fails to load or crashed the previous start. |
 | `RUSTDROID_VK_DRIVER_ENV` | **used** (M7) | unset = none | Mesa variables for a custom driver, `NAME=value` pairs separated by blanks or `;` (only `FD_`, `TU_`, `IR3_`, `MESA_` names), set before it loads, e.g. `TU_DEBUG=sysmem`. On the settings screen ("GPU driver"). |
-| `RUSTDROID_COMPANION` | **used** (M7) | unset = `map`, `pad` | What a second screen (AYN Thor) shows during races: the live race map ([m7-live-map.md](m7-live-map.md)) or the touch pad. Menus always get the pad; a chip on each switches. |
+| `RUSTDROID_COMPANION` | **used** (M7) | unset = `map`, `pad`, `map-only`, `off` | What a second screen (AYN Thor) shows: the live race map in races and the pad in menus (`map`; a chip on each switches), always the touch pad, the map only (no touch controls, blank in menus), or a black screen. ([m7-live-map.md](m7-live-map.md)) |
 | `RUSTDROID_MAP_VIEW` | **used** (M7) | unset = `course`, `follow` | The race map's first view. |
 | `RUSTDROID_MAP_STYLE` | **used** (M7) | unset = `outline`, `pixel` | The race map's first style. |
 | `RUSTDROID_MAP_FPS` | **used** (M7) | unset = 30, `5`..`60` | Race map reads and redraws per second. |

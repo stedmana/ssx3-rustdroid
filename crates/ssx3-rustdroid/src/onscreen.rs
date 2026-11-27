@@ -31,7 +31,7 @@ use crate::input::touch::{Event, LeftMode, Screen, Touch, TouchPad};
 use crate::input::PadState;
 use crate::map::canvas::{PixelCanvas, QuadCanvas};
 use crate::map::{self, Action, LiveMap, Style as MapStyle};
-use crate::options::{Options, TouchMode};
+use crate::options::{CompanionShows, Options, TouchMode};
 use crate::ui::{self, Quad, Style};
 
 /// What the companion screen shows.
@@ -43,6 +43,10 @@ pub enum CompanionMode {
     Map,
     /// The pad.
     Pad,
+    /// The map during races, a black screen otherwise; no pad.
+    MapOnly,
+    /// A black screen.
+    Blank,
 }
 
 /// What [`OnScreen::companion_draw`] made.
@@ -157,12 +161,17 @@ impl OnScreen {
             paused: false,
             companion_dirty: true,
             main_dirty: true,
-            mode: if opts.companion_map {
-                CompanionMode::Auto
-            } else {
-                CompanionMode::Pad
+            mode: match opts.companion {
+                CompanionShows::Auto => CompanionMode::Auto,
+                CompanionShows::Pad => CompanionMode::Pad,
+                CompanionShows::MapOnly => CompanionMode::MapOnly,
+                CompanionShows::Blank => CompanionMode::Blank,
             },
-            map: LiveMap::new(opts.map_view, opts.map_style, None),
+            map: {
+                let mut m = LiveMap::new(opts.map_view, opts.map_style, None);
+                m.no_pad_button = opts.companion == CompanionShows::MapOnly;
+                m
+            },
             map_pointers: Vec::new(),
             showed_map: false,
             fps: (opts.fps != FpsPosition::Off).then(FpsView::default),
@@ -259,22 +268,31 @@ impl OnScreen {
     /// Where the map keeps trajectory outlines (app storage).
     pub fn set_map_store(&mut self, dir: std::path::PathBuf) {
         let (view, style) = (self.map.view, self.map.style);
+        let no_pad_button = self.map.no_pad_button;
         self.map = LiveMap::new(view, style, Some(dir));
+        self.map.no_pad_button = no_pad_button;
     }
 
     /// Whether the companion screen shows the map now.
     pub fn companion_shows_map(&self) -> bool {
         self.companion.is_some()
             && match self.mode {
-                CompanionMode::Auto => self.map.active(),
+                CompanionMode::Auto | CompanionMode::MapOnly => self.map.active(),
                 CompanionMode::Map => true,
-                CompanionMode::Pad => false,
+                CompanionMode::Pad | CompanionMode::Blank => false,
             }
+    }
+
+    /// Whether the companion screen shows the touch pad now.
+    fn companion_shows_pad(&self) -> bool {
+        self.companion.is_some()
+            && !self.companion_shows_map()
+            && !matches!(self.mode, CompanionMode::MapOnly | CompanionMode::Blank)
     }
 
     /// Whether the map is worth reading (a companion that may show it).
     pub fn wants_map(&self) -> bool {
-        self.companion.is_some() && self.mode != CompanionMode::Pad
+        self.companion.is_some() && !matches!(self.mode, CompanionMode::Pad | CompanionMode::Blank)
     }
 
     /// Read the race for the map (guest RAM, read only); the companion is
@@ -345,7 +363,11 @@ impl OnScreen {
 
     /// The companion screen's pointers down now.
     pub fn companion_touches(&mut self, touches: &[Touch]) {
-        if self.companion.is_none() {
+        if self.companion.is_none() || self.mode == CompanionMode::Blank {
+            return;
+        }
+        if self.mode == CompanionMode::MapOnly && !self.companion_shows_map() {
+            self.map_pointers.clear();
             return;
         }
         if self.companion_shows_map() {
@@ -424,9 +446,9 @@ impl OnScreen {
             (Some(p), true) => p.pad(),
             _ => PadState::default(),
         };
-        let companion = match self.companion_shows_map() {
-            true => PadState::default(),
-            false => self
+        let companion = match self.companion_shows_pad() {
+            false => PadState::default(),
+            true => self
                 .companion
                 .as_ref()
                 .map(TouchPad::pad)
@@ -464,6 +486,11 @@ impl OnScreen {
             return CompanionFrame::Quads;
         };
         self.showed_map = self.companion_shows_map();
+        if !self.showed_map && !self.companion_shows_pad() {
+            // Nothing to show (map only, between races; or off).
+            self.fps_companion(out);
+            return CompanionFrame::Quads;
+        }
         if !self.showed_map {
             ui::pad(out, p, self.style(), self.paused);
             self.fps_companion(out);
@@ -685,13 +712,52 @@ mod tests {
     #[test]
     fn the_pad_setting_keeps_the_pad() {
         let mut o = OnScreen::new(Options {
-            companion_map: false,
+            companion: CompanionShows::Pad,
             ..Options::default()
         });
         o.companion_size(Some((1240, 1080)));
         race_on(&mut o);
         assert!(!o.companion_shows_map());
         assert!(!o.wants_map());
+    }
+
+    #[test]
+    fn map_only_never_shows_or_presses_the_pad() {
+        let mut o = OnScreen::new(Options {
+            companion: CompanionShows::MapOnly,
+            ..Options::default()
+        });
+        o.companion_size(Some((1240, 1080)));
+        // Menus: nothing, and a touch presses nothing.
+        let l1 = centre_of(o.companion.as_ref().unwrap(), Role::Button(pad::L1));
+        o.companion_touches(&[l1]);
+        assert_eq!(o.pads()[1], PadState::default());
+        let (mut q, mut px) = (Vec::new(), None);
+        assert_eq!(o.companion_draw(&mut q, &mut px), CompanionFrame::Quads);
+        assert!(q.is_empty());
+        // Races: the map.
+        race_on(&mut o);
+        assert!(o.companion_shows_map());
+        assert!(o.wants_map());
+        assert!(o.map.no_pad_button);
+    }
+
+    #[test]
+    fn off_shows_nothing_and_reads_no_map() {
+        let mut o = OnScreen::new(Options {
+            companion: CompanionShows::Blank,
+            ..Options::default()
+        });
+        o.companion_size(Some((1240, 1080)));
+        race_on(&mut o);
+        assert!(!o.companion_shows_map());
+        assert!(!o.wants_map());
+        let l1 = centre_of(o.companion.as_ref().unwrap(), Role::Button(pad::L1));
+        o.companion_touches(&[l1]);
+        assert_eq!(o.pads()[1], PadState::default());
+        let (mut q, mut px) = (Vec::new(), None);
+        o.companion_draw(&mut q, &mut px);
+        assert!(q.is_empty());
     }
 
     #[test]

@@ -144,15 +144,16 @@ object SettingsSchema {
             ),
         ),
         Group(
-            "Second screen (AYN Thor)", "The touch pad moves to the bottom screen; during races it shows the live map.",
+            "Second screen (AYN Thor)", "What the bottom screen shows. Off puts the touch pad back over the game.",
             listOf(
                 Choice(
                     "RUSTDROID_DUAL_SCREEN", "Use a second screen", "",
                     listOf("" to "Auto", "off" to "Off"),
                 ),
                 Choice(
-                    "RUSTDROID_COMPANION", "In races", "The live race map, or always the touch pad.",
-                    listOf("" to "Race map", "pad" to "Touch pad"),
+                    "RUSTDROID_COMPANION", "Bottom screen shows",
+                    "Map and controls: the live race map in races, the touch pad in menus. Map only: no touch controls at all. Blank: a black screen.",
+                    listOf("" to "Map and controls", "pad" to "Controls only", "map-only" to "Map only", "off" to "Blank"),
                 ),
                 Choice("RUSTDROID_MAP_VIEW", "Map view", "", listOf("" to "Whole course", "follow" to "Follow me")),
                 Choice("RUSTDROID_MAP_STYLE", "Map style", "", listOf("" to "Smooth", "pixel" to "Pixel art")),

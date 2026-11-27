@@ -212,7 +212,7 @@ sampling never shows; a jump of more than 30 m (a reset) is not animated.
 
 | Key | Values (default first) | |
 | --- | --- | --- |
-| `RUSTDROID_COMPANION` | `map`, `pad` | What the second screen shows during races. |
+| `RUSTDROID_COMPANION` | `map`, `pad`, `map-only`, `off` | What the second screen shows: map in races and pad in menus, always the pad, the map only (no touch controls; blank in menus), or a black screen. |
 | `RUSTDROID_MAP_VIEW` | `course`, `follow` | The first view. |
 | `RUSTDROID_MAP_STYLE` | `outline`, `pixel` | The first style. |
 | `RUSTDROID_MAP_FPS` | `30` (5-60) | Map reads and redraws per second. |

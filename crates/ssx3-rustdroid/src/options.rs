@@ -15,7 +15,7 @@
 //! | `RUSTDROID_AFFINITY` | `off`, `auto`, `G/R` | Thread placement (`sched.rs`): `auto` keeps the engine's threads off the little cores. `G/R`: explicit CPU lists, e.g. `7/3-6`. |
 //! | `RUSTDROID_ADPF` | `0`, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads. |
 //! | `RUSTDROID_NICE` | unset, `-20`..`19` | The engine thread's nice value. |
-//! | `RUSTDROID_COMPANION` | `map`, `pad` | What a second screen shows during a race: the live race map (the pad in menus) or always the touch pad. A chip on each switches. |
+//! | `RUSTDROID_COMPANION` | `map`, `pad`, `map-only`, `off` | What a second screen shows: the live race map in races and the pad in menus (`map`), always the touch pad, the map in races and nothing else (no touch controls), or nothing (black). A chip on each of the first two switches. |
 //! | `RUSTDROID_MAP_VIEW` | `course`, `follow` | The map's first view: the whole course, or following the player. |
 //! | `RUSTDROID_MAP_STYLE` | `outline`, `pixel` | The map's first style: smooth outlines, or pixel art. |
 //! | `RUSTDROID_MAP_FPS` | `30` (5-60) | How often the map is redrawn while a race runs. |
@@ -48,6 +48,20 @@ pub fn hud_wide(s: &Settings) -> bool {
 }
 
 /// When the on-screen pad shows over the game.
+/// What a second screen shows (`RUSTDROID_COMPANION`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompanionShows {
+    /// The map during races, the pad otherwise.
+    #[default]
+    Auto,
+    /// Always the pad.
+    Pad,
+    /// The map during races, nothing otherwise; never the pad.
+    MapOnly,
+    /// Nothing: a black screen.
+    Blank,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TouchMode {
     #[default]
@@ -119,8 +133,8 @@ pub struct Options {
     pub adpf: bool,
     /// The engine thread's nice value.
     pub nice: Option<i32>,
-    /// A second screen shows the race map during races (else the pad).
-    pub companion_map: bool,
+    /// What a second screen shows.
+    pub companion: CompanionShows,
     pub map_view: MapView,
     pub map_style: MapStyle,
     /// Map redraws per second.
@@ -140,7 +154,7 @@ impl Default for Options {
             affinity: Affinity::Off,
             adpf: false,
             nice: None,
-            companion_map: true,
+            companion: CompanionShows::Auto,
             map_view: MapView::Course,
             map_style: MapStyle::Outline,
             map_fps: 30.0,
@@ -218,16 +232,18 @@ impl Options {
                     None
                 }
             });
-        let companion_map = match s
+        let companion = match s
             .get("RUSTDROID_COMPANION")
             .map(|v| v.trim().to_ascii_lowercase())
         {
-            None => d.companion_map,
-            Some(v) if v.is_empty() || v == "map" => true,
-            Some(v) if v == "pad" => false,
+            None => d.companion,
+            Some(v) if v.is_empty() || v == "map" => CompanionShows::Auto,
+            Some(v) if v == "pad" => CompanionShows::Pad,
+            Some(v) if v == "map-only" => CompanionShows::MapOnly,
+            Some(v) if v == "off" || v == "blank" => CompanionShows::Blank,
             Some(v) => {
-                log::warn!("RUSTDROID_COMPANION={v}: map or pad");
-                d.companion_map
+                log::warn!("RUSTDROID_COMPANION={v}: map, pad, map-only or off");
+                d.companion
             }
         };
         let map_view = s
@@ -266,7 +282,7 @@ impl Options {
         };
         Self {
             fps,
-            companion_map,
+            companion,
             map_view,
             map_style,
             map_fps: num("RUSTDROID_MAP_FPS", 5.0, 60.0, d.map_fps),
@@ -338,7 +354,7 @@ TOUCH_CONTROLS=on",
     #[test]
     fn map_options() {
         let d = Options::default();
-        assert!(d.companion_map);
+        assert_eq!(d.companion, CompanionShows::Auto);
         assert_eq!(
             (d.map_view, d.map_style),
             (MapView::Course, MapStyle::Outline)
@@ -349,7 +365,17 @@ RUSTDROID_MAP_VIEW=follow
 RUSTDROID_MAP_STYLE=Pixel
 RUSTDROID_MAP_FPS=100",
         ));
-        assert!(!o.companion_map);
+        assert_eq!(o.companion, CompanionShows::Pad);
+        for (v, want) in [
+            ("map-only", CompanionShows::MapOnly),
+            ("off", CompanionShows::Blank),
+            ("map", CompanionShows::Auto),
+        ] {
+            let o = Options::from_settings(&Settings::from_text(&format!(
+                "RUSTDROID_COMPANION={v}"
+            )));
+            assert_eq!(o.companion, want);
+        }
         assert_eq!(
             (o.map_view, o.map_style),
             (MapView::Follow, MapStyle::Pixel)

@@ -150,6 +150,8 @@ pub struct LiveMap {
     pub style: Style,
     /// The front end is paused (the map says so).
     pub paused: bool,
+    /// No "PAD" button: the second screen never shows the pad.
+    pub no_pad_button: bool,
     shape: Option<Shape>,
     /// The loaded path file's signature and key.
     sig: Option<[u32; 6]>,
@@ -445,6 +447,7 @@ impl LiveMap {
                 };
                 Action::Changed
             }
+            Button::Pad if self.no_pad_button => return None,
             Button::Pad => Action::Pad,
             Button::Pause => Action::Pause,
         })

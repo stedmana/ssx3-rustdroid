@@ -1050,6 +1050,9 @@ fn panel(map: &LiveMap, c: &mut dyn Canvas, l: &Layout, p: &Palette) {
     }
     // Buttons.
     for (b, r) in l.buttons() {
+        if b == Button::Pad && map.no_pad_button {
+            continue;
+        }
         let value = match b {
             Button::View => match (map.view, pixel) {
                 (View::Course, false) => "COURSE",
