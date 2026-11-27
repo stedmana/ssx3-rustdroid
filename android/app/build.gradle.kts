@@ -82,8 +82,17 @@ android {
         }
     }
 
+    // Your own launcher icon, made by scripts/build-apk.sh from
+    // ~/.ssx3-rustdroid/icon.png (never committed).
+    val personalRes = file("personal-res")
+    if (personalRes.isDirectory) {
+        sourceSets.getByName("debug").res.srcDir(personalRes)
+        sourceSets.getByName("release").res.srcDir(personalRes)
+    }
+
     buildTypes {
         release {
+
             // R8 would gain little: the app is a few small Activities; the
             // weight is the native library.
             isMinifyEnabled = false

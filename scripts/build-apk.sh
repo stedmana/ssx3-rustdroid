@@ -349,6 +349,31 @@ if [ $VARIANT = release ] && [ ! -f "$PROPS" ]; then
 EOF
 fi
 
+# Your own launcher icon (optional): a square picture at $KEYDIR/icon.png. It
+# stays on your machine (art from the game must not go in the repository);
+# without it the app keeps its generic icon.
+PERSONAL_RES=$ROOT/android/app/personal-res
+rm -rf "$PERSONAL_RES"
+if [ -f "$KEYDIR/icon.png" ]; then
+    if have ffmpeg; then
+        say "Using your icon ($KEYDIR/icon.png)"
+        mkdir -p "$PERSONAL_RES/drawable-nodpi" "$PERSONAL_RES/mipmap-anydpi-v26"
+        ffmpeg -v error -y -i "$(npath "$KEYDIR/icon.png")" -vf "scale=432:432:flags=lanczos" \
+            "$(npath "$PERSONAL_RES/drawable-nodpi/ic_launcher_personal.png")"
+        cat > "$PERSONAL_RES/mipmap-anydpi-v26/ic_launcher.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/white" />
+    <foreground>
+        <inset android:drawable="@drawable/ic_launcher_personal" android:inset="16.67%" />
+    </foreground>
+</adaptive-icon>
+XML
+    else
+        warn "$KEYDIR/icon.png is there but ffmpeg is not: using the generic icon."
+    fi
+fi
+
 say "Building the $VARIANT APK"
 abilist=$(echo $ABIS | tr ' ' ,)
 task=assembleRelease

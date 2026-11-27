@@ -114,6 +114,11 @@ uninstall, which deletes your saves unless you exported them first. (A debug
 build, `--debug` or Android Studio's, is signed with a different key: switching
 between debug and release also needs an uninstall.)
 
+**Your own icon.** Put a square picture at `~/.ssx3-rustdroid/icon.png` (any size;
+needs `ffmpeg` on the PATH) and the build uses it as the launcher icon. It is not
+in the repository, so art from the game stays out of it; without the file the
+app keeps its generic icon.
+
 ### Updating
 
 ```sh

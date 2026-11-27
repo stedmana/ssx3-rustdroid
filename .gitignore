@@ -31,3 +31,6 @@ saves/
 *.keystore
 *.jks
 signing.properties
+
+# Your own launcher icon, made by scripts/build-apk.sh
+/android/app/personal-res/
