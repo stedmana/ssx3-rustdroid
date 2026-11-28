@@ -24,5 +24,7 @@ if (-not $bash) {
     $bash = Find-Bash
     if (-not $bash) { throw 'Git is installed, but this window cannot see it yet: open a new terminal and run this again.' }
 }
+# The script prints its progress on stderr: that is not an error.
+$ErrorActionPreference = 'Continue'
 & $bash (Join-Path $PSScriptRoot 'setup-tools.sh').Replace('\', '/') @args
 exit $LASTEXITCODE

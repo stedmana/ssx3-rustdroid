@@ -11,5 +11,7 @@ $git = Get-Command git -ErrorAction SilentlyContinue
 if ($git) { $candidates += Join-Path (Split-Path (Split-Path $git.Source)) 'bin\bash.exe' }
 $bash = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $bash) { throw 'Git for Windows is needed (it brings Git Bash): https://git-scm.com/download/win' }
+# The script prints its progress on stderr: that is not an error.
+$ErrorActionPreference = 'Continue'
 & $bash (Join-Path $PSScriptRoot 'build-apk.sh').Replace('\', '/') @args
 exit $LASTEXITCODE
