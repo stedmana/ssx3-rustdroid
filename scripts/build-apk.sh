@@ -218,7 +218,9 @@ else
 fi
 
 if [ $missing = 1 ]; then
-    die "some tools are missing (above)." "Install them, open a new terminal, and run this again." \
+    die "some tools are missing (above)." \
+        "scripts/setup-tools.sh installs most of them for you (it asks first)." \
+        "Or install them yourself, open a new terminal, and run this again." \
         "Per-machine paths can go in $KEYDIR/env.sh (see scripts/common.sh)."
 fi
 [ $CHECK_ONLY = 1 ] && { say "All tools found."; exit 0; }

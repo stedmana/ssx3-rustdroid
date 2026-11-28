@@ -54,7 +54,44 @@ around it: a Rust `NativeActivity` library and a small Kotlin front end (setup s
 
 ## Building
 
-### 1. Install the tools
+### Quick start
+
+You need your own disc image of **SSX 3 (USA)** and a PC (Windows, Linux or
+macOS) with about 25 GB of free disk. Two commands:
+
+```sh
+git clone --recurse-submodules https://github.com/stedmana/ssx3-rustdroid
+cd ssx3-rustdroid
+
+scripts/setup-tools.sh                                  # once: installs what is missing
+scripts/build-apk.sh --iso "/path/to/SSX 3 (USA).iso" --install
+```
+
+- **Windows**: use PowerShell and `.\scripts\setup-tools.ps1`, then
+  `.\scripts\build-apk.ps1 --iso "D:\Games\SSX 3 (USA).iso" --install`.
+  (Git for Windows is the only thing to have first; the script offers to
+  install it.)
+- **Linux / macOS**: the same two commands in a terminal. macOS needs Apple's
+  command-line tools (`xcode-select --install`) and [Homebrew](https://brew.sh).
+- **`setup-tools.sh`** looks at what you have, lists what it would install, and
+  asks first (`--dry-run` only lists). It installs Rust and the Android
+  targets, cargo-ndk, a JDK and the Android SDK/NDK (into
+  `~/.ssx3-rustdroid/tools/`, nothing system-wide), and uses your package
+  manager (apt, dnf, pacman, brew, winget) for git, Python and a C toolchain.
+  Installing the Android SDK accepts Google's
+  [licence](https://developer.android.com/studio/terms); it asks, and `--yes`
+  means yes.
+- **`build-apk.sh`** translates the game from your disc, builds the app and
+  signs it with your own key. The first build takes 10-30 minutes; later ones
+  only redo what changed. No accounts or API keys are involved.
+- `--install` installs the APK over adb (USB debugging on, device connected).
+  Without it, copy `dist/ssx3-rustdroid-*.apk` to the device and open it.
+
+The APK is for your own devices only: see the note at the top.
+
+### 1. Install the tools (by hand)
+
+`scripts/setup-tools.sh` does this for you; this is what it installs.
 
 | Tool | How |
 | --- | --- |
