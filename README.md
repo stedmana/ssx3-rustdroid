@@ -261,7 +261,11 @@ Vulkan driver: the menu's **GPU driver** page downloads driver packages
 imports one from a file, and chooses which one the game uses. If the game
 does not start with a driver, the next start is back on the system driver
 and the app says why at the next start. Nothing changes unless you choose a driver: the
-system driver is the default. The app's INTERNET permission is used for these
+system driver is the default. If you want a custom driver, use **Turnip
+27.0.0-R2 (StevenMXZ v39)**, offered at the top of the page's "Get more": on
+the AYN Thor it matched the system driver's smooth 60 fps in a Metro City
+race, where another Turnip build ("T30 toasted") ran at 40–50 fps for the
+first minute ([docs/m9-optimisation.md](docs/m9-optimisation.md)). The app's INTERNET permission is used for these
 downloads only, and only when you open the download list or start a
 download; the game itself never uses the network. (Building without it:
 `NO_ADRENOTOOLS=1 scripts/build-native.sh`.) Details:
@@ -318,6 +322,7 @@ records are in [docs/](docs/PLAN.md).
 | `crates/ssx3-headless-android/` | a headless runner for adb (scripted race, RAM dump), used to check the port against the desktop |
 | `android/` | the Gradle project: the setup screen, the in-game side panel and its pages (settings, GPU drivers, texture packs, saves), disc import (Kotlin), the `NativeActivity` subclass, the second-screen `Presentation` |
 | `patches/` | changes to ssx3-decomp this app needs that are not upstream yet ([README](patches/README.md)) |
+| `third_party/bloodframe/` | The C API header (`bb_lsfg.h`) and licences of [Bloodframe](https://github.com/ducvd89/bloodframe) (MIT), which `scripts/build-bloodframe.sh` builds into `libbloodframe.so` for the frame generation |
 | `third_party/libadrenotools/` | [libadrenotools](https://github.com/bylaws/libadrenotools) (BSD-2) as a git submodule: loads a custom Vulkan driver (`scripts/build-adrenotools.sh`) |
 | `scripts/` | `build-apk.sh` (everything), `build-native.sh`, `apply-patches.sh`, `install-run.sh` (debug build, install, log), `push-iso.sh`, the headless-runner scripts |
 | `docs/` | the plan, milestone records, controls, settings, dual screen, [upstream proposals](docs/upstream.md) |
@@ -354,6 +359,10 @@ the repository, read its docs, and say thank you to its author.
 - **[android-activity](https://github.com/rust-mobile/android-activity)**: the `NativeActivity` glue.
 - **[libadrenotools](https://github.com/bylaws/libadrenotools)** by bylaws:
   loads custom Vulkan drivers. **ARMSX2**'s driver manager was the model for ours.
+- **[Bloodframe](https://github.com/ducvd89/bloodframe)** (MIT, by ducvd89, on
+  lsfg-vk by PancakeTAS) and **MAKO FG** by Eugenio Segala (CC BY-NC 4.0,
+  non-commercial use only; downloaded by the app, never in the APK): the
+  experimental frame generation, the way the Bloodborne Android port does it.
 - **Mesa Turnip** and the people who build and publish Android driver packages:
   StevenMXZ, K11MCH1, nihui, MrPurple666, bmdhacks (armsx2-turnip), Weab-chan
   and Droid-Deck, whose GitHub releases the GPU driver screen downloads.

@@ -1,0 +1,1917 @@
+--- a/crates/ssx3-gfx/src/lib.rs
++++ b/crates/ssx3-gfx/src/lib.rs
+@@ -23,6 +23,10 @@
+ pub mod debug;
+ mod depth_query;
+ mod gpu_timing;
++mod gsr2;
++mod motion;
++mod upscale;
++pub use options::Upscale;
+ mod draw;
+ pub mod gs;
+ mod options;
+@@ -203,6 +207,24 @@
+     pass_counts: [u64; 6],
+     /// Per-pass GPU timestamps (`SSX3_GFX_GPUTIME`, `gpu_timing.rs`).
+     gpu_timer: Option<std::sync::Arc<gpu_timing::GpuTimer>>,
++    /// The display size when the 3D image is upscaled to it (`upscale.rs`),
++    /// the targets of that size the HUD is drawn on, and the upscaler.
++    disp_size: Option<(u32, u32)>,
++    targets_full: Option<Targets>,
++    /// The display-buffer copy of the frame at the display size.
++    display_full: Option<RtTarget>,
++    upscaler: Option<upscale::Upscaler>,
++    /// Camera motion vectors (`motion.rs`): the pass, its texture, the
++    /// debug picture, and the previous frame's camera.
++    motion: Option<motion::MotionPass>,
++    mv_tex: Option<wgpu::Texture>,
++    dbg_tex: Option<wgpu::Texture>,
++    prev_cam: Option<gs::Cam>,
++    /// The temporal upscaler (`gsr2.rs`), this frame's jitter in render
++    /// pixels and the texture LOD bias that goes with it.
++    gsr2: Option<gsr2::Gsr2>,
++    jit_px: [f32; 2],
++    up_lod: f32,
+     /// The image on screen, for presenting (sRGB view allowed).
+     present: Vec<wgpu::Texture>,
+     /// Vertex and uniform buffers, kept across frames (grown as needed).
+@@ -574,6 +596,17 @@
+                 depth_parts: [0.0; 3],
+                 pass_counts: [0; 6],
+                 gpu_timer,
++                disp_size: None,
++                targets_full: None,
++                display_full: None,
++                upscaler: None,
++                motion: None,
++                mv_tex: None,
++                dbg_tex: None,
++                prev_cam: None,
++                gsr2: None,
++                jit_px: [0.0; 2],
++                up_lod: 0.0,
+                 present: Vec::new(),
+                 staged: None,
+                 vbuf: None,
+@@ -691,6 +724,13 @@
+         };
+     }
+ 
++    /// The size the 3D image is upscaled to (None: not upscaled). It is the
++    /// output size's job to be smaller (`Options::upscale`, `upscale.rs`).
++    pub fn set_display_size(&self, size: Option<(u32, u32)>) {
++        let mut g = self.0.lock().unwrap();
++        g.disp_size = size.map(|(w, h)| (w.clamp(64, 8192), h.clamp(64, 8192)));
++    }
++
+     /// Native mode: keep each frame's depth after the 3D phase for the
+     /// light visibility queries.
+     pub fn set_want_depth(&self, on: bool) {
+@@ -787,6 +827,68 @@
+         if self.targets.as_ref().is_some_and(|t| t.w == w && t.h == h) {
+             return;
+         }
++        self.targets = Some(self.new_targets(w, h));
++    }
++
++    /// The targets of the display size (when the 3D image is upscaled).
++    fn ensure_full_targets(&mut self, size: Option<(u32, u32)>) {
++        match size {
++            Some((w, h)) => {
++                if !self
++                    .targets_full
++                    .as_ref()
++                    .is_some_and(|t| t.w == w && t.h == h)
++                {
++                    self.targets_full = Some(self.new_targets(w, h));
++                }
++                if self.upscaler.is_none() {
++                    self.upscaler = Some(upscale::Upscaler::new(&self.dev));
++                }
++            }
++            None => self.targets_full = None,
++        }
++    }
++
++    /// The motion vector texture and debug picture at the render size, for
++    /// the modes that use them (`motion.rs`).
++    fn ensure_motion(&mut self, on: bool, w: u32, h: u32) {
++        if !on {
++            self.motion = None;
++            self.mv_tex = None;
++            self.dbg_tex = None;
++            self.prev_cam = None;
++            return;
++        }
++        if self.motion.is_none() {
++            self.motion = Some(motion::MotionPass::new(&self.dev));
++        }
++        let mk = |format| {
++            self.dev.create_texture(&wgpu::TextureDescriptor {
++                label: Some("ssx3-gfx motion"),
++                size: wgpu::Extent3d {
++                    width: w,
++                    height: h,
++                    depth_or_array_layers: 1,
++                },
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format,
++                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
++                view_formats: &[],
++            })
++        };
++        if !self
++            .mv_tex
++            .as_ref()
++            .is_some_and(|t| (t.width(), t.height()) == (w, h))
++        {
++            self.mv_tex = Some(mk(motion::MV_FORMAT));
++            self.dbg_tex = Some(mk(draw::COLOR_FORMAT));
++        }
++    }
++
++    fn new_targets(&self, w: u32, h: u32) -> Targets {
+         let mk = |label, format, extra| {
+             self.dev.create_texture(&wgpu::TextureDescriptor {
+                 label: Some(label),
+@@ -855,14 +957,45 @@
+             });
+         }
+         self.queue.submit(std::iter::once(enc.finish()));
+-        self.targets = Some(Targets {
++        Targets {
+             w,
+             h,
+             color,
+             depth,
+             snapshot,
+             zsnap,
+-        });
++        }
++    }
++
++    /// A render target of `w`×`h` pixels (colour and depth).
++    fn new_rt(&self, w: u32, h: u32) -> RtTarget {
++        let mk = |format, extra| {
++            self.dev.create_texture(&wgpu::TextureDescriptor {
++                label: Some("ssx3-gfx rt"),
++                size: wgpu::Extent3d {
++                    width: w,
++                    height: h,
++                    depth_or_array_layers: 1,
++                },
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format,
++                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
++                    | wgpu::TextureUsages::TEXTURE_BINDING
++                    | extra,
++                view_formats: &[],
++            })
++        };
++        RtTarget {
++            w,
++            h,
++            color: mk(
++                draw::COLOR_FORMAT,
++                wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
++            ),
++            depth: mk(draw::DEPTH_FORMAT, wgpu::TextureUsages::empty()),
++        }
+     }
+ 
+     /// Textures for the render targets the game drew into (resized when
+@@ -1313,7 +1446,54 @@
+         self.fxy = (pw as f32 / w as f32, ph as f32 / h as f32);
+         self.rt_scale = (self.fxy.0.max(self.fxy.1).round() as u32).clamp(1, 8);
+         self.ensure_targets(pw, ph);
++        // (The upscaler needs the render size below the display size.)
++        let disp = self
++            .disp_size
++            .filter(|&d| self.opts.upscale != Upscale::Off && d != (pw, ph));
++        self.ensure_full_targets(disp);
++        self.ensure_motion(
++            disp.is_some() && matches!(self.opts.upscale, Upscale::MotionDebug | Upscale::Gsr2),
++            pw,
++            ph,
++        );
++        // The temporal upscaler: its passes, this frame's jitter and the
++        // texture LOD bias for the lower render size.
++        let temporal = disp.is_some() && self.opts.upscale == Upscale::Gsr2;
++        match (temporal, self.gsr2.is_some()) {
++            (true, false) => self.gsr2 = Some(gsr2::Gsr2::new(&self.dev)),
++            (false, true) => self.gsr2 = None,
++            _ => {}
++        }
++        let up_scale = disp.map_or(1.0, |d| d.0 as f32 / pw as f32);
++        self.jit_px = if temporal {
++            gsr2::jitter(self.stats.frames, up_scale)
++        } else {
++            [0.0; 2]
++        };
++        self.up_lod = if temporal { -up_scale.log2() } else { 0.0 };
+         self.ensure_rts();
++        // The game's display buffer (the frame, copied through its colour
++        // filter) is drawn at the display size too.
++        let want_df = disp.zip(self.display_fbp).and_then(|((dw, dh), fbp)| {
++            self.gs.rts.get(&fbp).map(|r| {
++                (
++                    (r.w as f32 * dw as f32 / w as f32).round() as u32,
++                    (r.h as f32 * dh as f32 / h as f32).round() as u32,
++                )
++            })
++        });
++        match want_df {
++            Some((fw, fh)) => {
++                if !self
++                    .display_full
++                    .as_ref()
++                    .is_some_and(|t| t.w == fw && t.h == fh)
++                {
++                    self.display_full = Some(self.new_rt(fw, fh));
++                }
++            }
++            None => self.display_full = None,
++        }
+         self.stats.prims += self.gs.prims - p0.0;
+         self.stats.dropped += self.gs.dropped - p0.1;
+         self.stats.unknown_tex += self.gs.unknown_tex - p0.2;
+@@ -1680,6 +1860,9 @@
+         let mut ubytes: Vec<u8> = Vec::new();
+         let mut binds: Vec<(Option<wgpu::TextureView>, draw::SampKey)> = Vec::new();
+         let mut bind_amax: Vec<u8> = Vec::new();
++        // Whether the bind is the frame's snapshot (the HUD's, after the
++        // upscaler, is another one).
++        let mut bind_frame: Vec<bool> = Vec::new();
+         let mut bind_ix: HashMap<(Option<u32>, u64, draw::SampKey, bool), usize> =
+             HashMap::default();
+         // Debug: SSX3_GFX_SKIPTEST=hex,... drops batches with that TEST.
+@@ -1845,6 +2028,7 @@
+                     };
+                     bind_amax.push(amax);
+                     binds.push((view, sk));
++                    bind_frame.push(st.tex == Some(gs::FRAME_TEX));
+                     bind_ix.insert(bkey, binds.len() - 1);
+                     binds.len() - 1
+                 }
+@@ -2046,6 +2230,21 @@
+                         _ => 65536.0,
+                     };
+                 }
++                // The temporal upscaler's jitter (clip units) moves the 3D
++                // draws; the HUD, the game's post passes and the other
++                // targets stay where they are.
++                let jit = if self.jit_px != [0.0; 2]
++                    && st.target == self.gs.main_fbp
++                    && !b.tag.hud
++                    && b.tag.post.is_none()
++                {
++                    [
++                        2.0 * self.jit_px[0] / pw as f32,
++                        -2.0 * self.jit_px[1] / ph as f32,
++                    ]
++                } else {
++                    [0.0; 2]
++                };
+                 let u = &p.u;
+                 let words: [u32; 24] = [
+                     u.size[0].to_bits(),
+@@ -2067,11 +2266,11 @@
+                     u.ta[0].to_bits(),
+                     u.ta[1].to_bits(),
+                     u.pad[0].to_bits(),
+-                    opts.lod_bias.to_bits(),
++                    (opts.lod_bias + self.up_lod).to_bits(),
+                     time.to_bits(),
+                     0,
+-                    0,
+-                    0,
++                    jit[0].to_bits(),
++                    jit[1].to_bits(),
+                 ];
+                 // SAFETY: u32 words as their (little-endian) bytes.
+                 ubytes.extend_from_slice(unsafe {
+@@ -2118,6 +2317,39 @@
+             self.post_none();
+             return;
+         }
++        // The upscaler (`upscale.rs`): the first HUD draw is where the 3D
++        // image ends, and the HUD's scissors are in display pixels.
++        let up_at = items
++            .iter()
++            .position(|it| it.tag.hud)
++            .unwrap_or(items.len());
++        let up_on = self.targets_full.is_some()
++            && self.upscaler.is_some()
++            && (self.display_fbp.is_none() || self.display_full.is_some());
++        if let (true, Some(f)) = (up_on, self.targets_full.as_ref()) {
++            let (ex, ey) = (f.w as f32 / pw as f32, f.h as f32 / ph as f32);
++            let main_fbp = self.gs.main_fbp;
++            let dfbp = self.display_fbp;
++            for it in items[up_at..]
++                .iter_mut()
++                .filter(|it| it.target == main_fbp || Some(it.target) == dfbp)
++            {
++                if let Some([x, y, w, h]) = it.scissor {
++                    let x0 = (x as f32 * ex).round() as u32;
++                    let y0 = (y as f32 * ey).round() as u32;
++                    let x1 = (((x + w) as f32 * ex).round() as u32).max(x0 + 1).min(f.w);
++                    let y1 = (((y + h) as f32 * ey).round() as u32).max(y0 + 1).min(f.h);
++                    it.scissor = Some([x0, y0, x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1)]);
++                }
++                let a = it.area;
++                it.area = [
++                    (a[0] as f32 * ex).floor() as u32,
++                    (a[1] as f32 * ey).floor() as u32,
++                    ((a[2] as f32 * ex).ceil() as u32).min(f.w),
++                    ((a[3] as f32 * ey).ceil() as u32).min(f.h),
++                ];
++            }
++        }
+         let t_prepared = web_time::Instant::now();
+         self.timing.1[1] += (t_prepared - t_built).as_secs_f64() * 1e3;
+         let ubuf = grow_buffer(
+@@ -2140,9 +2372,21 @@
+             .expect("targets")
+             .zsnap
+             .create_view(&Default::default());
+-        let groups: Vec<wgpu::BindGroup> = binds
++        // The bind groups of the draws: `frame` is the snapshot a draw that
++        // samples the frame reads (binding 1), `snap` and `zsnap` the ones
++        // the destination-alpha test and the depth fog read.
++        let mut mk_groups = |snap: &wgpu::TextureView,
++                             zsnap: &wgpu::TextureView,
++                             frame: Option<&wgpu::TextureView>|
++         -> Vec<wgpu::BindGroup> {
++            binds
+             .iter()
+-            .map(|(view, sk)| {
++            .enumerate()
++            .map(|(bi, (view, sk))| {
++                let view = match frame {
++                    Some(f) if bind_frame[bi] => Some(f),
++                    _ => view.as_ref(),
++                };
+                 let aniso = self.aniso;
+                 let samp = self
+                     .samplers
+@@ -2164,7 +2408,7 @@
+                         wgpu::BindGroupEntry {
+                             binding: 1,
+                             resource: wgpu::BindingResource::TextureView(
+-                                view.as_ref().unwrap_or(&self.white),
++                                view.unwrap_or(&self.white),
+                             ),
+                         },
+                         wgpu::BindGroupEntry {
+@@ -2173,16 +2417,31 @@
+                         },
+                         wgpu::BindGroupEntry {
+                             binding: 3,
+-                            resource: wgpu::BindingResource::TextureView(&snap),
++                            resource: wgpu::BindingResource::TextureView(snap),
+                         },
+                         wgpu::BindGroupEntry {
+                             binding: 4,
+-                            resource: wgpu::BindingResource::TextureView(&zsnap),
++                            resource: wgpu::BindingResource::TextureView(zsnap),
+                         },
+                     ],
+                 })
+             })
+-            .collect();
++            .collect()
++        };
++        let groups = mk_groups(&snap, &zsnap, None);
++        // With the upscaler: the HUD's, bound to the display-size snapshots.
++        let full_views = self.targets_full.as_ref().map(|f| {
++            (
++                f.snapshot.create_view(&Default::default()),
++                f.zsnap.create_view(&Default::default()),
++                f.color.create_view(&Default::default()),
++                f.depth.create_view(&Default::default()),
++            )
++        });
++        let groups_full = full_views.as_ref().map(|(s, z, _, _)| {
++            let frame_snap = s;
++            mk_groups(s, z, Some(frame_snap))
++        });
+         for it in &items {
+             match it.gpu {
+                 Some(g) => {
+@@ -2422,6 +2681,10 @@
+                 }
+             }
+         }
++        // The upscaler (`upscale.rs`) rebinds `t` to the display-size targets.
++        let mut t = t;
++        let scene_px = t.w as u64 * t.h as u64;
++        let mut switched = false;
+         let rts = &self.rts;
+         let msize = std::cell::Cell::new((t.w, t.h));
+         // The display buffer (target `dfbp`) drawn on another texture than
+@@ -2512,8 +2775,9 @@
+         // (x0, y0, x1, y1; empty when x0 >= x1): a snapshot copies only
+         // these, the rest of it is current. (The frame before, the renderer's
+         // passes: all.)
+-        let all = [0, 0, t.w, t.h];
++        let mut all = [0, 0, t.w, t.h];
+         let mut changed = all;
++        let mut grp: &Vec<wgpu::BindGroup> = &groups;
+         let mut probed: Vec<String> = Vec::new();
+         let probe_buf = probe.map(|_| {
+             self.dev.create_buffer(&wgpu::BufferDescriptor {
+@@ -2542,6 +2806,115 @@
+             w: t.w,
+             h: t.h,
+         };
++        // The upscale pass, and from then on the frame is drawn on the
++        // display-size targets (`upscale.rs`).
++        macro_rules! upscale_now {
++            () => {{
++                let (f, fv) = (
++                    self.targets_full.as_ref().unwrap(),
++                    full_views.as_ref().unwrap(),
++                );
++                let mut scene_view = t.color.create_view(&Default::default());
++                // The camera's motion vectors (`motion.rs`): `gsr2` uses
++                // them, `mv-debug` shows them in place of the 3D image.
++                let cam_now = self.gs.cam;
++                let depth_view = t.depth.create_view(&Default::default());
++                let mv_view = self.mv_tex.as_ref().map(|m| m.create_view(&Default::default()));
++                let mut mv_ready = false;
++                if let (Some(m), Some(dbg), Some(mvv), Some(cur), Some(prev)) = (
++                    self.motion.as_ref(),
++                    self.dbg_tex.as_ref(),
++                    mv_view.as_ref(),
++                    cam_now.as_ref(),
++                    self.prev_cam.as_ref(),
++                ) {
++                    mv_ready = up_at > 0
++                        && m.run(
++                            &self.dev,
++                            &self.queue,
++                            &mut enc,
++                            cur,
++                            prev,
++                            &depth_view,
++                            mvv,
++                            (t.w, t.h),
++                            self.fxy,
++                            self.jit_px,
++                        );
++                    if mv_ready && self.opts.upscale == Upscale::MotionDebug {
++                        let dv = dbg.create_view(&Default::default());
++                        m.visualise(&self.dev, &mut enc, mvv, &dv);
++                        scene_view = dv;
++                    }
++                }
++                if self.motion.is_some() {
++                    self.prev_cam = cam_now;
++                }
++                let stamp = |cause: u8| {
++                    gt.as_ref().and_then(|g| {
++                        g.render(
++                            cause,
++                            gpu_timing::Meta {
++                                main: true,
++                                w: f.w,
++                                h: f.h,
++                                draws: counts[4] as u32,
++                            },
++                        )
++                    })
++                };
++                if let (true, Some(g), Some(mvv)) =
++                    (mv_ready, self.gsr2.as_mut(), mv_view.as_ref())
++                {
++                    g.run(
++                        &self.dev,
++                        &self.queue,
++                        &mut enc,
++                        &scene_view,
++                        &depth_view,
++                        mvv,
++                        &fv.2,
++                        (t.w, t.h),
++                        (f.w, f.h),
++                        self.jit_px,
++                        [stamp(gpu_timing::UPSCALE), stamp(gpu_timing::UPSCALE)],
++                    );
++                } else {
++                    // No camera or no previous one (menus, the first frame,
++                    // a cut): the spatial filter, and the next temporal
++                    // frame starts without history.
++                    if let Some(g) = self.gsr2.as_mut() {
++                        g.reset();
++                    }
++                    self.upscaler.as_ref().unwrap().run(
++                        &self.dev,
++                        &self.queue,
++                        &mut enc,
++                        &scene_view,
++                        &depth_view,
++                        None,
++                        [0.0, 0.0],
++                        &fv.2,
++                        (t.w, t.h),
++                        (f.w, f.h),
++                        stamp(gpu_timing::UPSCALE),
++                    );
++                }
++                *cur.borrow_mut() = (fv.2.clone(), fv.3.clone(), f.w, f.h);
++                msize.set((f.w, f.h));
++                if let Some(d) = self.display_full.as_ref() {
++                    *dov.borrow_mut() = Some((
++                        d.color.create_view(&Default::default()),
++                        d.depth.create_view(&Default::default()),
++                    ));
++                }
++                t = f;
++                all = [0, 0, f.w, f.h];
++                changed = all;
++                grp = groups_full.as_ref().unwrap();
++                switched = true;
++            }};
++        }
+         for (k, it) in items.iter().enumerate() {
+             if k == ao_at || k == hud_at {
+                 drop(pass);
+@@ -2586,6 +2959,15 @@
+                 prev_frame = false;
+                 changed = all;
+             }
++            if up_on && !switched && k == up_at {
++                drop(pass);
++                upscale_now!();
++                pass = begin(&mut enc, main, true, gpu_timing::HUD, counts[4] as u32);
++                counts[0] += 1;
++                pass.set_vertex_buffer(0, vbuf.slice(..));
++                last = Last::default();
++                prev_frame = false;
++            }
+             if self.want_depth && !depth_taken && it.batch >= phase1_end {
+                 depth_taken = true;
+                 drop(pass);
+@@ -2710,7 +3092,7 @@
+             }
+             if last.group0 != Some((it.bind, it.ubo)) {
+                 last.group0 = Some((it.bind, it.ubo));
+-                pass.set_bind_group(0, &groups[it.bind], &[it.ubo * draw::UNIFORM_STRIDE as u32]);
++                pass.set_bind_group(0, &grp[it.bind], &[it.ubo * draw::UNIFORM_STRIDE as u32]);
+             }
+             if let (Some(bg), false) =
+                 (gpu_bind.as_ref().filter(|_| program.is_some()), last.group1)
+@@ -2784,7 +3166,7 @@
+             }
+         }
+         drop(pass);
+-        counts[5] = copied * 100 / (t.w as u64 * t.h as u64);
++        counts[5] = copied * 100 / scene_px;
+         for (a, b) in self.pass_counts.iter_mut().zip(counts) {
+             *a += b;
+         }
+@@ -2823,13 +3205,20 @@
+                 po.before_hud(&self.dev, &self.queue, &mut enc, &post_frame, &opts);
+             }
+         }
++        #[allow(unused_assignments)]
++        if up_on && !switched {
++            upscale_now!();
++        }
+         if self.want_depth && !depth_taken {
+             take_depth(&mut enc);
+         }
+         // The image on screen, for the window.
+-        let shown = match self.display_fbp.and_then(|f| self.rts.get(&f)) {
+-            Some(r) => &r.color,
+-            None => &t.color,
++        let shown = match (switched, self.display_full.as_ref()) {
++            (true, Some(d)) => &d.color,
++            _ => match self.display_fbp.and_then(|f| self.rts.get(&f)) {
++                Some(r) => &r.color,
++                None => &t.color,
++            },
+         };
+         let (slots, slot) = (1, 0);
+         if self.present.len() != slots
+--- a/crates/ssx3-gfx/src/options.rs
++++ b/crates/ssx3-gfx/src/options.rs
+@@ -12,6 +12,24 @@
+     Fxaa,
+ }
+ 
++/// How the 3D image gets from the render size to the display size
++/// (`SSX3_UPSCALE`, `upscale.rs`); the HUD is drawn at the display size
++/// after it. Needs `SSX3_RESOLUTION` below 100%.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum Upscale {
++    /// The presenter scales the whole frame, the HUD with it.
++    #[default]
++    Off,
++    /// A bicubic filter on the 3D image.
++    Spatial,
++    /// Debug: the camera motion vectors as a picture in place of the 3D
++    /// image (`motion.rs`).
++    MotionDebug,
++    /// The temporal upscaler (`gsr2.rs`): jitter, camera motion vectors,
++    /// Snapdragon GSR2.
++    Gsr2,
++}
++
+ /// The bloom pass.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub enum Bloom {
+@@ -40,6 +58,8 @@
+     pub snow: bool,
+     /// The HUD on an output wider than 4:3 (`SSX3_HUD`, `crate::hud`).
+     pub hud: crate::Hud,
++    /// The 3D image's upscaler (`SSX3_UPSCALE`).
++    pub upscale: Upscale,
+ }
+ 
+ impl Default for Options {
+@@ -52,6 +72,7 @@
+             bloom: Bloom::Original,
+             snow: false,
+             hud: crate::Hud::Wide,
++            upscale: Upscale::Off,
+         }
+     }
+ }
+--- a/crates/ssx3-gfx/src/draw.wgsl
++++ b/crates/ssx3-gfx/src/draw.wgsl
+@@ -36,8 +36,8 @@
+     // Seconds (animated effects: flag 2048, snow glints).
+     time: f32,
+     pad0: f32,
+-    pad1: f32,
+-    pad2: f32,
++    // The temporal upscaler's jitter (clip units); zero for the HUD.
++    jit: vec2<f32>,
+ }
+ 
+ @group(0) @binding(0) var<uniform> b: Batch;
+@@ -78,7 +78,7 @@
+     var o: VOut;
+     // GS samples pixels at integer coordinates, the GPU at their centres.
+     let p = (v.pos.xy + vec2<f32>(0.5)) / b.size;
+-    o.pos = vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, v.pos.z, 1.0);
++    o.pos = vec4<f32>(p.x * 2.0 - 1.0 + b.jit.x, 1.0 - p.y * 2.0 + b.jit.y, v.pos.z, 1.0);
+     o.col = v.col;
+     o.stq = v.stq.xyz;
+     o.fog = v.fog;
+--- a/crates/ssx3-gfx/src/gpuvu.wgsl
++++ b/crates/ssx3-gfx/src/gpuvu.wgsl
+@@ -267,7 +267,7 @@
+         fog = select(1.0, 255.0, adc);
+     }
+     var o: VOut;
+-    o.pos = vec4<f32>((px + 0.5 * w) / b.size.x * 2.0 - w, w - (py + 0.5 * w) / b.size.y * 2.0, (cz + w) * 0.5, w);
++    o.pos = vec4<f32>((px + 0.5 * w) / b.size.x * 2.0 - w + b.jit.x * w, w - (py + 0.5 * w) / b.size.y * 2.0 + b.jit.y * w, (cz + w) * 0.5, w);
+     o.zw = vec2<f32>(hc.z, w);
+     o.zm = vec2<f32>(select(0.0, 1.0, xyzf), off.w);
+     o.col = col;
+--- a/crates/ssx3-engine/src/render.rs
++++ b/crates/ssx3-engine/src/render.rs
+@@ -292,6 +292,12 @@
+         },
+         snow: on("SSX3_SNOW"),
+         hud: ssx3_gfx::Hud::parse(get("SSX3_HUD").as_deref()),
++        upscale: match get("SSX3_UPSCALE").as_deref() {
++            Some("spatial") => ssx3_gfx::Upscale::Spatial,
++            Some("mv-debug") => ssx3_gfx::Upscale::MotionDebug,
++            Some("gsr2") => ssx3_gfx::Upscale::Gsr2,
++            _ => ssx3_gfx::Upscale::Off,
++        },
+     }
+ }
+ 
+--- a/crates/ssx3-engine/src/lib.rs
++++ b/crates/ssx3-engine/src/lib.rs
+@@ -201,6 +201,7 @@
+     "SSX3_BLOOM",
+     "SSX3_SNOW",
+     "SSX3_HUD",
++    "SSX3_UPSCALE",
+ ];
+ 
+ impl Engine {
+@@ -553,6 +554,9 @@
+                 ((bw as f32 * k).round() as u32).max(64),
+                 ((bh as f32 * k).round() as u32).max(64),
+             )));
++            // The 3D image is upscaled to the box's size, the HUD drawn there
++            // (`SSX3_UPSCALE`, `ssx3-gfx`'s `upscale.rs`).
++            g.set_display_size(Some((bw, bh)));
+             ssx3_ps2::frame_sink::set_view(bw as f32 / bh as f32, self.fov());
+         }
+     }
+diff --git a/crates/ssx3-gfx/src/upscale.rs b/crates/ssx3-gfx/src/upscale.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/ssx3-gfx/src/upscale.rs
+@@ -0,0 +1,171 @@
++//! Upscaling the 3D image (`SSX3_UPSCALE`, `Options::upscale`).
++//!
++//! The renderer draws the 3D scene at the *render size* (the surface times
++//! `SSX3_RESOLUTION`). Before the first HUD draw of the frame this pass makes
++//! a *display size* image from it, and the HUD, the menus and what follows
++//! are drawn onto that image at the display size, so text and widgets stay
++//! sharp at any render size.
++//!
++//! This is the stage a temporal upscaler (GSR2, FSR 3.1) plugs into: it is
++//! handed the scene's colour (and, once they are there, its depth and
++//! motion vectors), the sub-pixel jitter the scene was drawn with, and the
++//! display-size target; whatever history it keeps lives here.
++
++use crate::draw::COLOR_FORMAT;
++
++/// Uniforms of `upscale.wgsl` (`U`).
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct U {
++    src: [f32; 2],
++    dst: [f32; 2],
++    sharp: f32,
++    pad: f32,
++    jitter: [f32; 2],
++}
++
++pub(crate) struct Upscaler {
++    pipeline: wgpu::RenderPipeline,
++    layout: wgpu::BindGroupLayout,
++    ubuf: wgpu::Buffer,
++}
++
++impl Upscaler {
++    pub fn new(dev: &wgpu::Device) -> Upscaler {
++        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("ssx3-gfx upscale"),
++            source: wgpu::ShaderSource::Wgsl(include_str!("upscale.wgsl").into()),
++        });
++        let layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("ssx3-gfx upscale"),
++            entries: &[
++                wgpu::BindGroupLayoutEntry {
++                    binding: 0,
++                    visibility: wgpu::ShaderStages::FRAGMENT,
++                    ty: wgpu::BindingType::Texture {
++                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
++                        view_dimension: wgpu::TextureViewDimension::D2,
++                        multisampled: false,
++                    },
++                    count: None,
++                },
++                wgpu::BindGroupLayoutEntry {
++                    binding: 1,
++                    visibility: wgpu::ShaderStages::FRAGMENT,
++                    ty: wgpu::BindingType::Buffer {
++                        ty: wgpu::BufferBindingType::Uniform,
++                        has_dynamic_offset: false,
++                        min_binding_size: None,
++                    },
++                    count: None,
++                },
++            ],
++        });
++        let pl = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: Some("ssx3-gfx upscale"),
++            bind_group_layouts: &[Some(&layout)],
++            immediate_size: 0,
++        });
++        let pipeline = dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++            label: Some("ssx3-gfx upscale"),
++            layout: Some(&pl),
++            vertex: wgpu::VertexState {
++                module: &module,
++                entry_point: Some("vs"),
++                compilation_options: Default::default(),
++                buffers: &[],
++            },
++            fragment: Some(wgpu::FragmentState {
++                module: &module,
++                entry_point: Some("fs"),
++                compilation_options: Default::default(),
++                targets: &[Some(wgpu::ColorTargetState {
++                    format: COLOR_FORMAT,
++                    blend: None,
++                    write_mask: wgpu::ColorWrites::ALL,
++                })],
++            }),
++            primitive: wgpu::PrimitiveState::default(),
++            depth_stencil: None,
++            multisample: wgpu::MultisampleState::default(),
++            multiview_mask: None,
++            cache: None,
++        });
++        let ubuf = dev.create_buffer(&wgpu::BufferDescriptor {
++            label: Some("ssx3-gfx upscale"),
++            size: std::mem::size_of::<U>() as u64,
++            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++            mapped_at_creation: false,
++        });
++        Upscaler {
++            pipeline,
++            layout,
++            ubuf,
++        }
++    }
++
++    /// Record the pass: `src` (render size) to `dst` (display size).
++    pub fn run(
++        &self,
++        dev: &wgpu::Device,
++        queue: &wgpu::Queue,
++        enc: &mut wgpu::CommandEncoder,
++        src: &wgpu::TextureView,
++        // The temporal path's inputs: the scene's depth, its motion vectors
++        // (render pixels, previous minus current; none yet) and the sub-pixel
++        // jitter the scene was drawn with. The spatial filter ignores them.
++        _depth: &wgpu::TextureView,
++        _motion: Option<&wgpu::TextureView>,
++        jitter: [f32; 2],
++        dst: &wgpu::TextureView,
++        src_size: (u32, u32),
++        dst_size: (u32, u32),
++        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
++    ) {
++        let u = U {
++            src: [src_size.0 as f32, src_size.1 as f32],
++            dst: [dst_size.0 as f32, dst_size.1 as f32],
++            sharp: 0.0,
++            pad: 0.0,
++            jitter,
++        };
++        // SAFETY: `U` is repr(C), six f32s and two more, no padding.
++        let bytes = unsafe {
++            std::slice::from_raw_parts(&u as *const U as *const u8, std::mem::size_of::<U>())
++        };
++        queue.write_buffer(&self.ubuf, 0, bytes);
++        let bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("ssx3-gfx upscale"),
++            layout: &self.layout,
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: wgpu::BindingResource::TextureView(src),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 1,
++                    resource: self.ubuf.as_entire_binding(),
++                },
++            ],
++        });
++        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
++            label: Some("ssx3-gfx upscale"),
++            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                view: dst,
++                depth_slice: None,
++                resolve_target: None,
++                ops: wgpu::Operations {
++                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
++                    store: wgpu::StoreOp::Store,
++                },
++            })],
++            depth_stencil_attachment: None,
++            timestamp_writes: timestamps,
++            occlusion_query_set: None,
++            multiview_mask: None,
++        });
++        pass.set_pipeline(&self.pipeline);
++        pass.set_bind_group(0, &bg, &[]);
++        pass.draw(0..3, 0..1);
++    }
++}
+diff --git a/crates/ssx3-gfx/src/upscale.wgsl b/crates/ssx3-gfx/src/upscale.wgsl
+new file mode 100644
+--- /dev/null
++++ b/crates/ssx3-gfx/src/upscale.wgsl
+@@ -0,0 +1,77 @@
++// The 3D image from the render size to the display size (upscale.rs).
++// Spatial: a Catmull-Rom bicubic filter on the colour, the nearest texel for
++// the alpha (it holds the GS's destination alpha, which the HUD's draws test
++// and blend with, and must keep its exact values).
++
++struct U {
++    src: vec2<f32>,
++    dst: vec2<f32>,
++    // 0 = Catmull-Rom; > 0 mixes in a little unsharp masking.
++    sharp: f32,
++    pad: f32,
++    // Sub-pixel jitter of the render, in render pixels (the temporal path).
++    jitter: vec2<f32>,
++}
++
++@group(0) @binding(0) var src_tex: texture_2d<f32>;
++@group(0) @binding(1) var<uniform> u: U;
++
++struct VO {
++    @builtin(position) pos: vec4<f32>,
++}
++
++@vertex
++fn vs(@builtin(vertex_index) i: u32) -> VO {
++    // One triangle covering the target.
++    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
++    var o: VO;
++    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
++    return o;
++}
++
++fn weights(t: f32) -> vec4<f32> {
++    // Catmull-Rom for the taps at -1, 0, 1, 2.
++    let t2 = t * t;
++    let t3 = t2 * t;
++    return vec4<f32>(
++        -0.5 * t3 + t2 - 0.5 * t,
++        1.5 * t3 - 2.5 * t2 + 1.0,
++        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
++        0.5 * t3 - 0.5 * t2,
++    );
++}
++
++fn texel(p: vec2<i32>) -> vec4<f32> {
++    let hi = vec2<i32>(u.src) - vec2<i32>(1, 1);
++    return textureLoad(src_tex, clamp(p, vec2<i32>(0, 0), hi), 0);
++}
++
++@fragment
++fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
++    // The render-pixel position of this display pixel's centre.
++    let pos = frag.xy / u.dst * u.src - vec2<f32>(0.5, 0.5);
++    let base = floor(pos);
++    let f = pos - base;
++    let wx = weights(f.x);
++    let wy = weights(f.y);
++    let b = vec2<i32>(base);
++    var acc = vec3<f32>(0.0);
++    for (var j = 0; j < 4; j++) {
++        var row = vec3<f32>(0.0);
++        for (var i = 0; i < 4; i++) {
++            row += texel(b + vec2<i32>(i - 1, j - 1)).rgb * wx[i];
++        }
++        acc += row * wy[j];
++    }
++    var rgb = acc;
++    if u.sharp > 0.0 {
++        // Unsharp mask against the bilinear neighbourhood.
++        let c = texel(b + vec2<i32>(1, 1)).rgb;
++        let blur = (texel(b + vec2<i32>(0, 1)).rgb + texel(b + vec2<i32>(2, 1)).rgb
++            + texel(b + vec2<i32>(1, 0)).rgb + texel(b + vec2<i32>(1, 2)).rgb + c) * 0.2;
++        rgb += (rgb - blur) * u.sharp;
++    }
++    // Nearest texel for the alpha.
++    let a = texel(vec2<i32>(floor(frag.xy / u.dst * u.src))).a;
++    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), a);
++}
+diff --git a/crates/ssx3-gfx/src/motion.rs b/crates/ssx3-gfx/src/motion.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/ssx3-gfx/src/motion.rs
+@@ -0,0 +1,250 @@
++//! Camera motion vectors for the upscaler (`motion.wgsl`).
++//!
++//! A render-size `Rg16Float` texture of *previous minus current* position in
++//! render pixels, from the depth buffer and the previous and current camera.
++//! It covers everything that is still in the world (terrain, scenery); the
++//! riders and other moving objects need vectors of their own on top.
++//! `SSX3_UPSCALE=mv-debug` shows them as a picture to check them by eye.
++
++use crate::gs::Cam;
++use crate::post::{cam_matrices, screen_matrix};
++
++/// The vectors' format.
++pub(crate) const MV_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
++
++/// Uniforms of `motion.wgsl` (`M`).
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct M {
++    s2w: [[f32; 4]; 4],
++    w2s_prev: [[f32; 4]; 4],
++    off: [f32; 4],
++    off_prev: [f32; 4],
++    zp: [f32; 4],
++    size: [f32; 2],
++    jit: [f32; 2],
++}
++
++pub(crate) struct MotionPass {
++    mv_pipe: wgpu::RenderPipeline,
++    vis_pipe: wgpu::RenderPipeline,
++    mv_layout: wgpu::BindGroupLayout,
++    vis_layout: wgpu::BindGroupLayout,
++    ubuf: wgpu::Buffer,
++}
++
++fn entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
++    wgpu::BindGroupLayoutEntry {
++        binding,
++        visibility: wgpu::ShaderStages::FRAGMENT,
++        ty,
++        count: None,
++    }
++}
++
++impl MotionPass {
++    pub fn new(dev: &wgpu::Device) -> MotionPass {
++        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("ssx3-gfx motion"),
++            source: wgpu::ShaderSource::Wgsl(include_str!("motion.wgsl").into()),
++        });
++        let uniform = wgpu::BindingType::Buffer {
++            ty: wgpu::BufferBindingType::Uniform,
++            has_dynamic_offset: false,
++            min_binding_size: None,
++        };
++        let mv_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("ssx3-gfx motion"),
++            entries: &[
++                entry(0, uniform),
++                entry(
++                    1,
++                    wgpu::BindingType::Texture {
++                        sample_type: wgpu::TextureSampleType::Depth,
++                        view_dimension: wgpu::TextureViewDimension::D2,
++                        multisampled: false,
++                    },
++                ),
++            ],
++        });
++        let vis_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("ssx3-gfx motion view"),
++            entries: &[
++                entry(0, uniform),
++                entry(
++                    2,
++                    wgpu::BindingType::Texture {
++                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
++                        view_dimension: wgpu::TextureViewDimension::D2,
++                        multisampled: false,
++                    },
++                ),
++            ],
++        });
++        let pipe = |layout: &wgpu::BindGroupLayout, fs: &str, format| {
++            let pl = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++                label: Some("ssx3-gfx motion"),
++                bind_group_layouts: &[Some(layout)],
++                immediate_size: 0,
++            });
++            dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++                label: Some("ssx3-gfx motion"),
++                layout: Some(&pl),
++                vertex: wgpu::VertexState {
++                    module: &module,
++                    entry_point: Some("vs"),
++                    compilation_options: Default::default(),
++                    buffers: &[],
++                },
++                fragment: Some(wgpu::FragmentState {
++                    module: &module,
++                    entry_point: Some(fs),
++                    compilation_options: Default::default(),
++                    targets: &[Some(wgpu::ColorTargetState {
++                        format,
++                        blend: None,
++                        write_mask: wgpu::ColorWrites::ALL,
++                    })],
++                }),
++                primitive: wgpu::PrimitiveState::default(),
++                depth_stencil: None,
++                multisample: wgpu::MultisampleState::default(),
++                multiview_mask: None,
++                cache: None,
++            })
++        };
++        let mv_pipe = pipe(&mv_layout, "fs_mv", MV_FORMAT);
++        let vis_pipe = pipe(&vis_layout, "fs_vis", crate::draw::COLOR_FORMAT);
++        let ubuf = dev.create_buffer(&wgpu::BufferDescriptor {
++            label: Some("ssx3-gfx motion"),
++            size: std::mem::size_of::<M>() as u64,
++            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++            mapped_at_creation: false,
++        });
++        MotionPass {
++            mv_pipe,
++            vis_pipe,
++            mv_layout,
++            vis_layout,
++            ubuf,
++        }
++    }
++
++    /// The uniforms for this frame's camera `cur` and the previous one,
++    /// `size` the render size and `fxy` the render pixels per GS pixel.
++    fn uniforms(cur: &Cam, prev: &Cam, size: (u32, u32), fxy: (f32, f32), jitter: [f32; 2]) -> Option<M> {
++        let (_, s2w, o) = cam_matrices(cur)?;
++        // The previous camera's world -> screen, in the current rebased
++        // world (`cam_matrices`' point `o` is the origin of both).
++        let mut s = screen_matrix(prev);
++        for row in s.iter_mut() {
++            row[3] += row[0] * o[0] + row[1] * o[1] + row[2] * o[2];
++        }
++        let w2s_prev: [[f32; 4]; 4] =
++            std::array::from_fn(|k| std::array::from_fn(|r| s[r][k] as f32));
++        let zdiv = |c: &Cam| if c.xyzf { 1.0 } else { 16.0 };
++        Some(M {
++            s2w,
++            w2s_prev,
++            off: [cur.off[0], cur.off[1], fxy.0, fxy.1],
++            off_prev: [prev.off[0], prev.off[1], fxy.0, fxy.1],
++            zp: [cur.zmax as f32 + 1.0, zdiv(cur), 0.05, 0.0],
++            size: [size.0 as f32, size.1 as f32],
++            jit: jitter,
++        })
++    }
++
++    /// Record the vectors of the frame whose depth is `depth` into `mv`.
++    /// False when the cameras do not give a matrix (nothing recorded).
++    #[allow(clippy::too_many_arguments)]
++    pub fn run(
++        &self,
++        dev: &wgpu::Device,
++        queue: &wgpu::Queue,
++        enc: &mut wgpu::CommandEncoder,
++        cur: &Cam,
++        prev: &Cam,
++        depth: &wgpu::TextureView,
++        mv: &wgpu::TextureView,
++        size: (u32, u32),
++        fxy: (f32, f32),
++        jitter: [f32; 2],
++    ) -> bool {
++        let Some(u) = Self::uniforms(cur, prev, size, fxy, jitter) else {
++            return false;
++        };
++        // SAFETY: `M` is repr(C), only f32s, no padding.
++        let bytes = unsafe {
++            std::slice::from_raw_parts(&u as *const M as *const u8, std::mem::size_of::<M>())
++        };
++        queue.write_buffer(&self.ubuf, 0, bytes);
++        let bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("ssx3-gfx motion"),
++            layout: &self.mv_layout,
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: self.ubuf.as_entire_binding(),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 1,
++                    resource: wgpu::BindingResource::TextureView(depth),
++                },
++            ],
++        });
++        Self::draw(enc, &self.mv_pipe, &bg, mv);
++        true
++    }
++
++    /// The vectors `mv` as a picture in `dst` (the colour format).
++    pub fn visualise(
++        &self,
++        dev: &wgpu::Device,
++        enc: &mut wgpu::CommandEncoder,
++        mv: &wgpu::TextureView,
++        dst: &wgpu::TextureView,
++    ) {
++        let bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("ssx3-gfx motion view"),
++            layout: &self.vis_layout,
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: self.ubuf.as_entire_binding(),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 2,
++                    resource: wgpu::BindingResource::TextureView(mv),
++                },
++            ],
++        });
++        Self::draw(enc, &self.vis_pipe, &bg, dst);
++    }
++
++    fn draw(
++        enc: &mut wgpu::CommandEncoder,
++        pipe: &wgpu::RenderPipeline,
++        bg: &wgpu::BindGroup,
++        dst: &wgpu::TextureView,
++    ) {
++        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
++            label: Some("ssx3-gfx motion"),
++            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                view: dst,
++                depth_slice: None,
++                resolve_target: None,
++                ops: wgpu::Operations {
++                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
++                    store: wgpu::StoreOp::Store,
++                },
++            })],
++            depth_stencil_attachment: None,
++            timestamp_writes: None,
++            occlusion_query_set: None,
++            multiview_mask: None,
++        });
++        pass.set_pipeline(pipe);
++        pass.set_bind_group(0, bg, &[]);
++        pass.draw(0..3, 0..1);
++    }
++}
+diff --git a/crates/ssx3-gfx/src/motion.wgsl b/crates/ssx3-gfx/src/motion.wgsl
+new file mode 100644
+--- /dev/null
++++ b/crates/ssx3-gfx/src/motion.wgsl
+@@ -0,0 +1,61 @@
++// Camera motion vectors (motion.rs): for every pixel of the 3D image, where
++// its world point was on the screen in the previous frame, minus where it is
++// now, in render pixels. The world point comes from the depth buffer and the
++// current camera, the previous position from the previous camera (the same
++// reconstruction the ambient occlusion uses, `post.wgsl`). Moving objects
++// are treated as part of the world: their own motion is not in these.
++
++struct M {
++    // Current GS screen -> rebased world, and rebased world -> the previous
++    // frame's GS screen (homogeneous, columns).
++    s2w: mat4x4<f32>,
++    w2s_prev: mat4x4<f32>,
++    // (XYOFFSET / 16, target pixels per GS pixel), current and previous.
++    off: vec4<f32>,
++    off_prev: vec4<f32>,
++    // (ZMAX + 1, Z per screen z, debug colour scale, -).
++    zp: vec4<f32>,
++    size: vec2<f32>,
++    // The scene's sub-pixel jitter, in render pixels.
++    jit: vec2<f32>,
++}
++
++@group(0) @binding(0) var<uniform> m: M;
++@group(0) @binding(1) var depth: texture_depth_2d;
++@group(0) @binding(2) var mv: texture_2d<f32>;
++
++@vertex
++fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
++    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
++    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
++}
++
++@fragment
++fn fs_mv(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
++    let px = vec2<i32>(pos.xy);
++    // (Depth 0 is the far plane: no geometry; a point very far away turns
++    // with the camera and does not move with it.)
++    let d = max(textureLoad(depth, px, 0), 1e-4);
++    // (The pixel was drawn shifted by the jitter: its point is `jit` back.)
++    let c = pos.xy - m.jit;
++    let x = c.x / m.off.z - 0.5 + m.off.x;
++    let y = c.y / m.off.w - 0.5 + m.off.y;
++    let z = d * m.zp.x / m.zp.y;
++    let h = m.s2w * vec4<f32>(x, y, z, 1.0);
++    let w = h.xyz / h.w;
++    let hp = m.w2s_prev * vec4<f32>(w, 1.0);
++    let s = hp.xyz / hp.w;
++    let prev = vec2<f32>(
++        (s.x - m.off_prev.x + 0.5) * m.off_prev.z,
++        (s.y - m.off_prev.y + 0.5) * m.off_prev.w,
++    );
++    return vec4<f32>(prev - c, 0.0, 0.0);
++}
++
++// The vectors as a picture: grey is still, red and green are the x and y
++// motion (render pixels, `m.zp.z` colour per pixel).
++@fragment
++fn fs_vis(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
++    let v = textureLoad(mv, vec2<i32>(pos.xy), 0).xy;
++    return vec4<f32>(clamp(vec2<f32>(0.5) + v * m.zp.z, vec2<f32>(0.0), vec2<f32>(1.0)), 0.5, 1.0);
++}
+diff --git a/crates/ssx3-gfx/src/gsr2.rs b/crates/ssx3-gfx/src/gsr2.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/ssx3-gfx/src/gsr2.rs
+@@ -0,0 +1,394 @@
++//! The temporal upscaler (`SSX3_UPSCALE=gsr2`): Qualcomm's Snapdragon Game
++//! Super Resolution 2, the two-pass fragment variant (`gsr2.wgsl`).
++//!
++//! Each frame the scene is drawn at the render size with a sub-pixel jitter
++//! (`Jitter`), the camera's motion vectors are made (`motion.rs`), and two
++//! passes make the display-size image: *convert* packs the vectors and a
++//! depth-edge weight, *upscale* blends this frame's samples with the last
++//! frame's output, moved by the vectors and clamped to the neighbourhood's
++//! colour box. The output is the history for the next frame and the frame's
++//! colour target, on which the HUD is then drawn (`upscale.rs`).
++
++use crate::draw::COLOR_FORMAT;
++
++const HISTORY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
++
++/// The sub-pixel jitter of frame `n` in render pixels, in -0.5..0.5 (y down):
++/// the Halton (2, 3) sequence, `phases` long (8 * (display / render)^2, as the
++/// GSR2 documentation suggests, at most 64).
++pub(crate) fn jitter(n: u64, scale: f32) -> [f32; 2] {
++    let phases = (8.0 * scale * scale).round().clamp(8.0, 64.0) as u64;
++    let i = n % phases + 1;
++    let halton = |mut i: u64, base: u64| {
++        let (mut f, mut r) = (1.0f32, 0.0f32);
++        while i > 0 {
++            f /= base as f32;
++            r += f * (i % base) as f32;
++            i /= base;
++        }
++        r
++    };
++    [halton(i, 2) - 0.5, halton(i, 3) - 0.5]
++}
++
++/// Uniforms of `gsr2.wgsl` (`P`): 64 bytes.
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct P {
++    render_size: [f32; 2],
++    output_size: [f32; 2],
++    render_rcp: [f32; 2],
++    output_rcp: [f32; 2],
++    jitter: [f32; 2],
++    scale_ratio: [f32; 2],
++    fov: f32,
++    min_lerp: f32,
++    reset: f32,
++    pad: f32,
++}
++
++fn entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
++    wgpu::BindGroupLayoutEntry {
++        binding,
++        visibility: wgpu::ShaderStages::FRAGMENT,
++        ty,
++        count: None,
++    }
++}
++
++fn tex(sample_type: wgpu::TextureSampleType) -> wgpu::BindingType {
++    wgpu::BindingType::Texture {
++        sample_type,
++        view_dimension: wgpu::TextureViewDimension::D2,
++        multisampled: false,
++    }
++}
++
++pub(crate) struct Gsr2 {
++    convert_pipe: wgpu::RenderPipeline,
++    upscale_pipe: wgpu::RenderPipeline,
++    convert_layout: wgpu::BindGroupLayout,
++    upscale_layout: wgpu::BindGroupLayout,
++    nearest: wgpu::Sampler,
++    linear: wgpu::Sampler,
++    ubuf: wgpu::Buffer,
++    /// Motion, depth-edge weight (render size).
++    mdc: Option<wgpu::Texture>,
++    /// The upscaled image of the last two frames (display size).
++    history: Option<[wgpu::Texture; 2]>,
++    size: ((u32, u32), (u32, u32)),
++    /// The history being written this frame.
++    cur: usize,
++    /// No history to use: the next frame starts from its own samples.
++    fresh: bool,
++}
++
++impl Gsr2 {
++    pub fn new(dev: &wgpu::Device) -> Gsr2 {
++        let module = dev.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("ssx3-gfx gsr2"),
++            source: wgpu::ShaderSource::Wgsl(include_str!("gsr2.wgsl").into()),
++        });
++        let uniform = wgpu::BindingType::Buffer {
++            ty: wgpu::BufferBindingType::Uniform,
++            has_dynamic_offset: false,
++            min_binding_size: None,
++        };
++        let float = |filterable| tex(wgpu::TextureSampleType::Float { filterable });
++        let convert_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("ssx3-gfx gsr2 convert"),
++            entries: &[
++                entry(0, uniform),
++                entry(1, tex(wgpu::TextureSampleType::Depth)),
++                entry(2, float(false)),
++                entry(3, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering)),
++            ],
++        });
++        let upscale_layout = dev.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("ssx3-gfx gsr2 upscale"),
++            entries: &[
++                entry(0, uniform),
++                entry(4, float(true)),
++                entry(5, float(true)),
++                entry(6, float(false)),
++                entry(7, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
++            ],
++        });
++        let pipe = |layout: &wgpu::BindGroupLayout, fs: &str, targets: &[Option<wgpu::ColorTargetState>]| {
++            let pl = dev.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++                label: Some("ssx3-gfx gsr2"),
++                bind_group_layouts: &[Some(layout)],
++                immediate_size: 0,
++            });
++            dev.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++                label: Some("ssx3-gfx gsr2"),
++                layout: Some(&pl),
++                vertex: wgpu::VertexState {
++                    module: &module,
++                    entry_point: Some("vs"),
++                    compilation_options: Default::default(),
++                    buffers: &[],
++                },
++                fragment: Some(wgpu::FragmentState {
++                    module: &module,
++                    entry_point: Some(fs),
++                    compilation_options: Default::default(),
++                    targets,
++                }),
++                primitive: wgpu::PrimitiveState::default(),
++                depth_stencil: None,
++                multisample: wgpu::MultisampleState::default(),
++                multiview_mask: None,
++                cache: None,
++            })
++        };
++        let target = |format| {
++            Some(wgpu::ColorTargetState {
++                format,
++                blend: None,
++                write_mask: wgpu::ColorWrites::ALL,
++            })
++        };
++        let convert_pipe = pipe(&convert_layout, "fs_convert", &[target(HISTORY_FORMAT)]);
++        let upscale_pipe = pipe(
++            &upscale_layout,
++            "fs_upscale",
++            &[target(HISTORY_FORMAT), target(COLOR_FORMAT)],
++        );
++        let sampler = |filter| {
++            dev.create_sampler(&wgpu::SamplerDescriptor {
++                label: Some("ssx3-gfx gsr2"),
++                address_mode_u: wgpu::AddressMode::ClampToEdge,
++                address_mode_v: wgpu::AddressMode::ClampToEdge,
++                mag_filter: filter,
++                min_filter: filter,
++                ..Default::default()
++            })
++        };
++        Gsr2 {
++            convert_pipe,
++            upscale_pipe,
++            convert_layout,
++            upscale_layout,
++            nearest: sampler(wgpu::FilterMode::Nearest),
++            linear: sampler(wgpu::FilterMode::Linear),
++            ubuf: dev.create_buffer(&wgpu::BufferDescriptor {
++                label: Some("ssx3-gfx gsr2"),
++                size: std::mem::size_of::<P>() as u64,
++                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++                mapped_at_creation: false,
++            }),
++            mdc: None,
++            history: None,
++            size: ((0, 0), (0, 0)),
++            cur: 0,
++            fresh: true,
++        }
++    }
++
++    /// The next frame has no usable history (a cut, a menu, a new size).
++    pub fn reset(&mut self) {
++        self.fresh = true;
++    }
++
++    fn ensure(&mut self, dev: &wgpu::Device, render: (u32, u32), display: (u32, u32)) {
++        if self.size == (render, display) && self.history.is_some() {
++            return;
++        }
++        let mk = |(w, h): (u32, u32)| {
++            dev.create_texture(&wgpu::TextureDescriptor {
++                label: Some("ssx3-gfx gsr2"),
++                size: wgpu::Extent3d {
++                    width: w,
++                    height: h,
++                    depth_or_array_layers: 1,
++                },
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format: HISTORY_FORMAT,
++                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
++                view_formats: &[],
++            })
++        };
++        self.mdc = Some(mk(render));
++        self.history = Some([mk(display), mk(display)]);
++        self.size = (render, display);
++        self.fresh = true;
++    }
++
++    /// Record the two passes. `scene`, `depth` and `mv` are at `render`
++    /// size, `dst` (the frame's colour target) at `display` size.
++    #[allow(clippy::too_many_arguments)]
++    pub fn run(
++        &mut self,
++        dev: &wgpu::Device,
++        queue: &wgpu::Queue,
++        enc: &mut wgpu::CommandEncoder,
++        scene: &wgpu::TextureView,
++        depth: &wgpu::TextureView,
++        mv: &wgpu::TextureView,
++        dst: &wgpu::TextureView,
++        render: (u32, u32),
++        display: (u32, u32),
++        jitter: [f32; 2],
++        stamps: [Option<wgpu::RenderPassTimestampWrites<'_>>; 2],
++    ) {
++        self.ensure(dev, render, display);
++        let reset = std::mem::replace(&mut self.fresh, false);
++        let (rw, rh) = (render.0 as f32, render.1 as f32);
++        let (dw, dh) = (display.0 as f32, display.1 as f32);
++        let p = P {
++            render_size: [rw, rh],
++            output_size: [dw, dh],
++            render_rcp: [1.0 / rw, 1.0 / rh],
++            output_rcp: [1.0 / dw, 1.0 / dh],
++            jitter,
++            // (The colour box's scale limit: the pixel ratio cubed, at most 20.)
++            scale_ratio: [dw / rw, ((dw * dh) / (rw * rh)).powi(3).min(20.0)],
++            fov: 1.0,
++            min_lerp: 0.25,
++            reset: if reset { 1.0 } else { 0.0 },
++            pad: 0.0,
++        };
++        // SAFETY: `P` is repr(C), only f32s, no padding.
++        let bytes = unsafe {
++            std::slice::from_raw_parts(&p as *const P as *const u8, std::mem::size_of::<P>())
++        };
++        queue.write_buffer(&self.ubuf, 0, bytes);
++        let mdc = self.mdc.as_ref().unwrap();
++        let hist = self.history.as_ref().unwrap();
++        let mdc_v = mdc.create_view(&Default::default());
++        let [stamp_convert, stamp_upscale] = stamps;
++
++        let convert_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("ssx3-gfx gsr2 convert"),
++            layout: &self.convert_layout,
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: self.ubuf.as_entire_binding(),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 1,
++                    resource: wgpu::BindingResource::TextureView(depth),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 2,
++                    resource: wgpu::BindingResource::TextureView(mv),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 3,
++                    resource: wgpu::BindingResource::Sampler(&self.nearest),
++                },
++            ],
++        });
++        {
++            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
++                label: Some("ssx3-gfx gsr2 convert"),
++                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                    view: &mdc_v,
++                    depth_slice: None,
++                    resolve_target: None,
++                    ops: wgpu::Operations {
++                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
++                        store: wgpu::StoreOp::Store,
++                    },
++                })],
++                depth_stencil_attachment: None,
++                timestamp_writes: stamp_convert,
++                occlusion_query_set: None,
++                multiview_mask: None,
++            });
++            pass.set_pipeline(&self.convert_pipe);
++            pass.set_bind_group(0, &convert_bg, &[]);
++            pass.draw(0..3, 0..1);
++        }
++
++        let (prev, next) = (&hist[1 - self.cur], &hist[self.cur]);
++        let prev_v = prev.create_view(&Default::default());
++        let next_v = next.create_view(&Default::default());
++        let upscale_bg = dev.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("ssx3-gfx gsr2 upscale"),
++            layout: &self.upscale_layout,
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: self.ubuf.as_entire_binding(),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 4,
++                    resource: wgpu::BindingResource::TextureView(&prev_v),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 5,
++                    resource: wgpu::BindingResource::TextureView(&mdc_v),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 6,
++                    resource: wgpu::BindingResource::TextureView(scene),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 7,
++                    resource: wgpu::BindingResource::Sampler(&self.linear),
++                },
++            ],
++        });
++        {
++            let load = wgpu::Operations {
++                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
++                store: wgpu::StoreOp::Store,
++            };
++            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
++                label: Some("ssx3-gfx gsr2 upscale"),
++                color_attachments: &[
++                    Some(wgpu::RenderPassColorAttachment {
++                        view: &next_v,
++                        depth_slice: None,
++                        resolve_target: None,
++                        ops: load,
++                    }),
++                    Some(wgpu::RenderPassColorAttachment {
++                        view: dst,
++                        depth_slice: None,
++                        resolve_target: None,
++                        ops: load,
++                    }),
++                ],
++                depth_stencil_attachment: None,
++                timestamp_writes: stamp_upscale,
++                occlusion_query_set: None,
++                multiview_mask: None,
++            });
++            pass.set_pipeline(&self.upscale_pipe);
++            pass.set_bind_group(0, &upscale_bg, &[]);
++            pass.draw(0..3, 0..1);
++        }
++        self.cur = 1 - self.cur;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The shaders of the upscaling stages pass the validator (a device
++    /// without a GPU still compiles them).
++    #[test]
++    fn shaders_validate() {
++        let (dev, _queue) = wgpu::Device::noop(&Default::default());
++        let _ = Gsr2::new(&dev);
++        let _ = crate::motion::MotionPass::new(&dev);
++        let _ = crate::upscale::Upscaler::new(&dev);
++    }
++
++    #[test]
++    fn jitter_stays_inside_the_pixel() {
++        for n in 0..200 {
++            let j = jitter(n, 1.67);
++            assert!(j[0].abs() <= 0.5 && j[1].abs() <= 0.5, "{j:?}");
++        }
++        // The sequence repeats after its phases and is not constant.
++        assert_ne!(jitter(0, 1.67), jitter(1, 1.67));
++    }
++}
+diff --git a/crates/ssx3-gfx/src/gsr2.wgsl b/crates/ssx3-gfx/src/gsr2.wgsl
+new file mode 100644
+--- /dev/null
++++ b/crates/ssx3-gfx/src/gsr2.wgsl
+@@ -0,0 +1,221 @@
++// Temporal upscaler: Snapdragon Game Super Resolution 2, the two-pass
++// fragment-shader variant, ported to WGSL (gsr2.rs).
++//
++//   Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
++//   SPDX-License-Identifier: BSD-3-Clause
++//   https://github.com/SnapdragonGameStudios/snapdragon-gsr
++//   (sgsr/v2/include/glsl_2_pass_fs/sgsr2_convert.fs, sgsr2_upscale.fs)
++//
++// Changes from the upstream GLSL:
++//  - the renderer's depth is reversed (0 far, 1 near), so the gathers read
++//    `1 - depth`, which is the convention the shader was written for;
++//  - the motion vectors come from our own motion texture (render pixels,
++//    previous minus current: motion.rs), converted here to the clip-space
++//    units, current minus previous, that the upstream passes use;
++//  - the upscale pass writes the display-size history and the frame's
++//    colour target together (two colour attachments), and the alpha of the
++//    colour target is the nearest scene texel's (it holds the GS's
++//    destination alpha, which the HUD draws test);
++//  - the nine-sample kernel is always on, as the Bloodborne port found it
++//    sharper while the camera moves.
++
++struct P {
++    render_size: vec2<f32>,
++    output_size: vec2<f32>,
++    render_rcp: vec2<f32>,
++    output_rcp: vec2<f32>,
++    // Where the render's samples are inside their pixels, in render pixels.
++    jitter: vec2<f32>,
++    // (display / render width, the colour box's scale limit).
++    scale_ratio: vec2<f32>,
++    fov: f32,
++    min_lerp: f32,
++    reset: f32,
++    pad: f32,
++}
++
++@group(0) @binding(0) var<uniform> p: P;
++@group(0) @binding(1) var depth: texture_depth_2d;
++@group(0) @binding(2) var mv: texture_2d<f32>;
++@group(0) @binding(3) var smp_nearest: sampler;
++@group(0) @binding(4) var prev_out: texture_2d<f32>;
++@group(0) @binding(5) var mdc: texture_2d<f32>;
++@group(0) @binding(6) var scene: texture_2d<f32>;
++@group(0) @binding(7) var smp_linear: sampler;
++
++@vertex
++fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
++    let q = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
++    return vec4<f32>(q * 2.0 - 1.0, 0.0, 1.0);
++}
++
++// ------------------------------------------------------------ convert
++
++@fragment
++fn fs_convert(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
++    let rcp = p.render_rcp;
++    let tex_coord = pos.xy * rcp;
++    let gather = tex_coord - vec2<f32>(0.5) * rcp;
++    let one = vec4<f32>(1.0);
++    // The nearest depth of the 4x4 neighbourhood, by quads:
++    //      a  b  c  d
++    //      e  f  g  h
++    //      i  j  k  l
++    //      m  n  o  p
++    let btm_left = one - textureGather(depth, smp_nearest, gather);
++    let btm_right = one - textureGather(depth, smp_nearest, gather + vec2<f32>(rcp.x * 2.0, 0.0));
++    let top_left = one - textureGather(depth, smp_nearest, gather + vec2<f32>(0.0, rcp.y * 2.0));
++    let top_right = one - textureGather(depth, smp_nearest, gather + vec2<f32>(rcp.x * 2.0, rcp.y * 2.0));
++    let max_c = min(min(min(btm_left.z, btm_right.w), top_left.y), top_right.x);
++    let btm_left4 = min(min(min(btm_left.y, btm_left.x), btm_left.z), btm_left.w);
++
++    var depthclip = 0.0;
++    if (max_c < 1.0 - 1.0e-05) {
++        let btm_right4 = min(min(min(btm_right.y, btm_right.x), btm_right.z), btm_right.w);
++        let top_left4 = min(min(min(top_left.y, top_left.x), top_left.z), top_left.w);
++        let top_right4 = min(min(min(top_right.y, top_right.x), top_right.z), top_right.w);
++        var wdepth = 0.0;
++        let ksep = 1.37e-05;
++        let kfov = p.fov;
++        let diagonal = length(p.render_size);
++        let depthsep = ksep * kfov * diagonal * (1.0 - max_c);
++        let eps = 1.19e-07;
++        wdepth += clamp(depthsep / (abs(max_c - btm_left4) + eps), 0.0, 1.0);
++        wdepth += clamp(depthsep / (abs(max_c - btm_right4) + eps), 0.0, 1.0);
++        wdepth += clamp(depthsep / (abs(max_c - top_left4) + eps), 0.0, 1.0);
++        wdepth += clamp(depthsep / (abs(max_c - top_right4) + eps), 0.0, 1.0);
++        depthclip = clamp(1.0 - wdepth * 0.25, 0.0, 1.0);
++    }
++    // Render pixels, previous - current  ->  clip units (2 per render size),
++    // current - previous, +y down.
++    let motion = -textureLoad(mv, vec2<i32>(pos.xy), 0).xy * 2.0 * rcp;
++    return vec4<f32>(motion, depthclip, 0.0);
++}
++
++// ------------------------------------------------------------ upscale
++
++fn fast_lanczos(base: f32) -> f32 {
++    let y = base - 1.0;
++    let y2 = y * y;
++    let y_temp = 0.75 * y + y2;
++    return y_temp * y2;
++}
++
++fn scene_px(q: vec2<i32>) -> vec3<f32> {
++    let hi = vec2<i32>(p.render_size) - vec2<i32>(1, 1);
++    return textureLoad(scene, clamp(q, vec2<i32>(0, 0), hi), 0).rgb;
++}
++
++struct FOut {
++    @location(0) history: vec4<f32>,
++    @location(1) color: vec4<f32>,
++}
++
++@fragment
++fn fs_upscale(@builtin(position) pos: vec4<f32>) -> FOut {
++    let biasmax_viewport_x_scale = p.scale_ratio.x;
++    let scalefactor = p.scale_ratio.y;
++
++    let hruv = pos.xy * p.output_rcp;
++    let jitteruv = clamp(hruv + p.jitter * p.render_rcp, vec2<f32>(0.0), vec2<f32>(1.0));
++    let input_pos = vec2<i32>(jitteruv * p.render_size);
++
++    let mda = textureSampleLevel(mdc, smp_linear, jitteruv, 0.0).xyz;
++    let motion = mda.xy;
++    let prev_uv = vec2<f32>(
++        clamp(-0.5 * motion.x + hruv.x, 0.0, 1.0),
++        clamp(-0.5 * motion.y + hruv.y, 0.0, 1.0),
++    );
++    let depthfactor = mda.z;
++    var history_color = textureSampleLevel(prev_out, smp_linear, prev_uv, 0.0).xyz;
++
++    // Upsample and compute the box.
++    var upsampled = vec4<f32>(0.0);
++    let biasmax = biasmax_viewport_x_scale;
++    let biasmin = max(1.0, 0.3 + 0.3 * biasmax);
++    let biasfactor = 0.25 * depthfactor;
++    var kernelbias = mix(biasmax, biasmin, biasfactor);
++    let motion_viewport_len = length(motion * p.output_size);
++    let curvebias = mix(-2.0, -3.0, clamp(motion_viewport_len * 0.02, 0.0, 1.0));
++
++    var rectboxcenter = vec3<f32>(0.0);
++    var rectboxvar = vec3<f32>(0.0);
++    var rectboxweight = 0.0;
++    let srcpos = vec2<f32>(input_pos) + vec2<f32>(0.5) - p.jitter;
++
++    kernelbias *= 0.5;
++    let kernelbias2 = kernelbias * kernelbias;
++    let srcpos_src_output = srcpos - hruv * p.render_size;
++    var rectboxmin = vec3<f32>(1.0e9);
++    var rectboxmax = vec3<f32>(-1.0e9);
++
++    var offs = array<vec2<i32>, 9>(
++        vec2<i32>(0, 1), vec2<i32>(1, 0), vec2<i32>(-1, 0), vec2<i32>(0, 0), vec2<i32>(0, -1),
++        vec2<i32>(1, 1), vec2<i32>(-1, 1), vec2<i32>(1, -1), vec2<i32>(-1, -1),
++    );
++    for (var i = 0; i < 9; i++) {
++        let o = offs[i];
++        let samplecolor = scene_px(input_pos + o);
++        let baseoffset = srcpos_src_output + vec2<f32>(o);
++        let baseoffset_dot = dot(baseoffset, baseoffset);
++        let base = clamp(baseoffset_dot * kernelbias2, 0.0, 1.0);
++        let weight = fast_lanczos(base);
++        upsampled += vec4<f32>(samplecolor * weight, weight);
++        let boxweight = exp(baseoffset_dot * curvebias);
++        rectboxmin = min(rectboxmin, samplecolor);
++        rectboxmax = max(rectboxmax, samplecolor);
++        let wsample = samplecolor * boxweight;
++        rectboxcenter += wsample;
++        rectboxvar += samplecolor * wsample;
++        rectboxweight += boxweight;
++    }
++
++    rectboxweight = 1.0 / rectboxweight;
++    rectboxcenter *= rectboxweight;
++    rectboxvar *= rectboxweight;
++    rectboxvar = sqrt(abs(rectboxvar - rectboxcenter * rectboxcenter));
++
++    upsampled = vec4<f32>(
++        clamp(upsampled.xyz / upsampled.w, rectboxmin - vec3<f32>(0.075), rectboxmax + vec3<f32>(0.075)),
++        upsampled.w * (1.0 / 3.0),
++    );
++
++    var baseupdate = 1.0 - depthfactor;
++    baseupdate = min(baseupdate, mix(baseupdate, upsampled.w * 10.0, clamp(10.0 * motion_viewport_len, 0.0, 1.0)));
++    baseupdate = min(baseupdate, mix(baseupdate, upsampled.w, clamp(motion_viewport_len * 0.05, 0.0, 1.0)));
++    var basealpha = baseupdate;
++
++    let epsilon = 1.192e-07;
++    let boxscale = max(depthfactor, clamp(motion_viewport_len * 0.05, 0.0, 1.0));
++    let boxsize = mix(scalefactor, 1.0, boxscale);
++    let sboxvar = rectboxvar * boxsize;
++    let boxmin = rectboxcenter - sboxvar;
++    let boxmax = rectboxcenter + sboxvar;
++    rectboxmax = min(rectboxmax, boxmax);
++    rectboxmin = max(rectboxmin, boxmin);
++
++    let clampedcolor = clamp(history_color, rectboxmin, rectboxmax);
++    var start_lerp = p.min_lerp;
++    if ((abs(mda.x) + abs(mda.y)) > 0.000001) {
++        start_lerp = 0.0;
++    }
++    var lerpcontribution = 1.0;
++    if (any(rectboxmin > history_color) || any(history_color > rectboxmax)) {
++        lerpcontribution = start_lerp;
++    }
++    history_color = mix(clampedcolor, history_color, clamp(lerpcontribution, 0.0, 1.0));
++    let basemin = min(basealpha, 0.1);
++    basealpha = mix(basemin, basealpha, clamp(lerpcontribution, 0.0, 1.0));
++
++    // Blend the colour.
++    let alphasum = max(epsilon, basealpha + upsampled.w);
++    let alpha = clamp(upsampled.w / alphasum + p.reset, 0.0, 1.0);
++    let rgb = mix(history_color, upsampled.xyz, alpha);
++
++    var o: FOut;
++    o.history = vec4<f32>(rgb, 0.0);
++    // The alpha: the nearest scene texel's (the GS's destination alpha).
++    let a = textureLoad(scene, clamp(vec2<i32>(floor(hruv * p.render_size)), vec2<i32>(0, 0), vec2<i32>(p.render_size) - vec2<i32>(1, 1)), 0).a;
++    o.color = vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), a);
++    return o;
++}

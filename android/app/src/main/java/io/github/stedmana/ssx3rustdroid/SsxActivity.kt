@@ -37,6 +37,14 @@ class SsxActivity : NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         SettingsSchema.migrate(this)
+        // Frame generation's model, fetched in the background if it is on
+        // and not there yet; the game starts it when the files are.
+        if (SettingsFile.read(this)["RUSTDROID_FRAMEGEN"] == "mako" && !MakoModel.installed(this)) {
+            Thread({
+                val why = MakoModel.ensure(applicationContext)
+                android.util.Log.i("ssx3", "MAKO-FG model: ${why ?: "installed"}")
+            }, "mako-model").start()
+        }
         host = GameHost(this)
         // Before super.onCreate: the native code starts there and looks for
         // the disc at once.

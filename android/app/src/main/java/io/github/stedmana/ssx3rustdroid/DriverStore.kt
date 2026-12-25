@@ -92,6 +92,24 @@ object DriverStore {
         ),
     )
 
+    /**
+     * The driver to suggest for an Adreno 7xx (tested on the AYN Thor's Adreno 740 with a scripted
+     * Metro City race, docs/m9-optimisation.md): StevenMXZ's v39 "Turnip v27.0.0-R2". It stays in
+     * the list below even when the release list's newest entries have moved past it.
+     */
+    val RECOMMENDED = Remote(
+        id = "stevenmxz-v39-turnip_v27.0.0-r2",
+        source = SOURCES[0],
+        release = "Turnip Gen8 V39 / Turnip v27.0.0-R2",
+        tag = "v39",
+        published = "2026-11-07",
+        asset = "Turnip_v27.0.0-R2.zip",
+        url = "https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/download/v39/Turnip_v27.0.0-R2.zip",
+        sizeBytes = 2_663_719,
+        qualcomm = false,
+        forGeneration = 7,
+    )
+
     // --- Installed drivers ----------------------------------------------------------------
 
     data class Installed(

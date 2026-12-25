@@ -58,5 +58,7 @@ mimalloc = { version = "0.1.48", default-features = false, features = ["local_dy
 # A custom Vulkan driver (`vkdriver.rs`): the instance is created on the
 # driver's own vkGetInstanceProcAddr. Same version as wgpu-hal 30's.
 ash = { version = "0.38", default-features = false, features = ["std"] }
+# AHardwareBuffer (the frame generation's shared images); the version `ndk` uses.
+ndk-sys = "0.6"
 # Blocks on wgpu's adapter futures (ready at once on native), as the engine does.
 pollster = "1"

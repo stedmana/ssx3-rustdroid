@@ -116,6 +116,8 @@ pub mod companion;
 #[cfg(target_os = "android")]
 pub mod engine_thread;
 #[cfg(target_os = "android")]
+pub mod framegen;
+#[cfg(target_os = "android")]
 mod logging;
 #[cfg(target_os = "android")]
 pub mod overlay;

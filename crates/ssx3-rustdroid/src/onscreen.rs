@@ -18,7 +18,9 @@
 //! The companion screen shows the live race map ([`crate::map`]) instead of
 //! the pad while a race is on (`RUSTDROID_COMPANION=map`, the default), and
 //! the pad in the menus. A `MAP` chip on the pad and a `PAD` button on the
-//! map switch for good; the physical controls work either way.
+//! map switch for good; the physical controls work either way. The pad (when
+//! it was left there), the map's view and its style are kept for the next
+//! start (`companion.prefs`, [`Prefs`]).
 //!
 //! The FPS readout (`RUSTDROID_FPS`, [`crate::fps`]) is drawn here too: in a
 //! corner of the main screen, clear of the overlay's controls, or on the
@@ -80,6 +82,9 @@ pub struct OnScreen {
     showed_map: bool,
     /// The FPS readout (`RUSTDROID_FPS` not off).
     fps: Option<FpsView>,
+    /// Where the second screen's choices are kept between starts (the map's
+    /// storage folder), once known.
+    prefs_dir: Option<std::path::PathBuf>,
 }
 
 /// What the main screen's readout spot depends on: the surface size,
@@ -151,6 +156,69 @@ impl FpsView {
     }
 }
 
+/// What the second screen keeps between starts: the pad or the map, the
+/// map's view and its style (`companion.prefs` in the map's storage folder,
+/// `key=value` lines). Missing or unreadable: the settings' defaults.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Prefs {
+    pad: Option<bool>,
+    view: Option<map::View>,
+    style: Option<MapStyle>,
+}
+
+const PREFS_FILE: &str = "companion.prefs";
+
+impl Prefs {
+    fn parse(text: &str) -> Prefs {
+        let mut p = Prefs::default();
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            match k.trim() {
+                "screen" => {
+                    p.pad = match v.trim() {
+                        "pad" => Some(true),
+                        "map" => Some(false),
+                        _ => None,
+                    }
+                }
+                "view" => p.view = map::View::parse(v),
+                "style" => p.style = MapStyle::parse(v),
+                _ => {}
+            }
+        }
+        p
+    }
+
+    fn load(dir: &std::path::Path) -> Prefs {
+        std::fs::read_to_string(dir.join(PREFS_FILE))
+            .map(|t| Prefs::parse(&t))
+            .unwrap_or_default()
+    }
+
+    fn text(&self) -> String {
+        let mut t = String::from("# The second screen's choices, kept between starts.\n");
+        if let Some(pad) = self.pad {
+            t += &format!("screen={}\n", if pad { "pad" } else { "map" });
+        }
+        if let Some(v) = self.view {
+            t += &format!("view={}\n", v.name());
+        }
+        if let Some(s) = self.style {
+            t += &format!("style={}\n", s.name());
+        }
+        t
+    }
+
+    fn save(&self, dir: &std::path::Path) {
+        let _ = std::fs::create_dir_all(dir);
+        if let Err(e) = std::fs::write(dir.join(PREFS_FILE), self.text()) {
+            log::warn!("companion: cannot keep the choices: {e}");
+        }
+    }
+}
+
 impl OnScreen {
     pub fn new(opts: Options) -> Self {
         Self {
@@ -175,6 +243,7 @@ impl OnScreen {
             map_pointers: Vec::new(),
             showed_map: false,
             fps: (opts.fps != FpsPosition::Off).then(FpsView::default),
+            prefs_dir: None,
         }
     }
 
@@ -266,11 +335,33 @@ impl OnScreen {
     }
 
     /// Where the map keeps trajectory outlines (app storage).
+    ///
+    /// The second screen's last choices (the map's view and style, the pad
+    /// or the map) are kept in the same folder: they come back here, in
+    /// place of the settings' first view and style, and (with the default
+    /// `RUSTDROID_COMPANION`) the pad if that is where it was left.
     pub fn set_map_store(&mut self, dir: std::path::PathBuf) {
-        let (view, style) = (self.map.view, self.map.style);
+        let prefs = Prefs::load(&dir);
+        let view = prefs.view.unwrap_or(self.map.view);
+        let style = prefs.style.unwrap_or(self.map.style);
         let no_pad_button = self.map.no_pad_button;
-        self.map = LiveMap::new(view, style, Some(dir));
+        self.map = LiveMap::new(view, style, Some(dir.clone()));
         self.map.no_pad_button = no_pad_button;
+        if self.opts.companion == CompanionShows::Auto && prefs.pad == Some(true) {
+            self.mode = CompanionMode::Pad;
+        }
+        self.prefs_dir = Some(dir);
+    }
+
+    /// Keep the second screen's choices for the next start.
+    fn save_prefs(&self) {
+        let Some(dir) = &self.prefs_dir else { return };
+        Prefs {
+            pad: Some(self.mode == CompanionMode::Pad),
+            view: Some(self.map.view),
+            style: Some(self.map.style),
+        }
+        .save(dir);
     }
 
     /// Whether the companion screen shows the map now.
@@ -383,6 +474,7 @@ impl OnScreen {
                     Some(Action::Pad) => {
                         log::info!("companion: touch pad");
                         self.mode = CompanionMode::Pad;
+                        self.save_prefs();
                         // The finger that tapped does not press the pad.
                         if let Some(p) = self.companion.as_mut() {
                             p.ignore(touches);
@@ -391,7 +483,10 @@ impl OnScreen {
                         return;
                     }
                     Some(Action::Pause) => self.events(&[Event::Menu]),
-                    Some(Action::Changed) => self.companion_dirty = true,
+                    Some(Action::Changed) => {
+                        self.companion_dirty = true;
+                        self.save_prefs();
+                    }
                     None => {}
                 }
             }
@@ -403,6 +498,7 @@ impl OnScreen {
         if events.contains(&Event::Map) {
             log::info!("companion: race map");
             self.mode = CompanionMode::Map;
+            self.save_prefs();
             self.map_pointers = touches.iter().map(|t| t.id).collect();
             if let Some(p) = self.companion.as_mut() {
                 p.ignore(touches);
@@ -774,5 +870,69 @@ mod tests {
         assert!(!o.paused());
         assert!(o.take_companion_dirty());
         assert!(!o.take_companion_dirty());
+    }
+
+    fn prefs_dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ssx3-prefs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn the_prefs_file_round_trips_and_ignores_junk() {
+        let p = Prefs {
+            pad: Some(true),
+            view: Some(map::View::Follow),
+            style: Some(MapStyle::Pixel),
+        };
+        assert_eq!(Prefs::parse(&p.text()), p);
+        assert_eq!(Prefs::parse("screen=wat
+view=
+style=x
+nonsense"), Prefs::default());
+        assert_eq!(Prefs::parse("screen=map").pad, Some(false));
+    }
+
+    #[test]
+    fn the_second_screen_remembers_its_choices() {
+        let dir = prefs_dir("remember");
+        let size = (1240, 1080);
+        let l = crate::map::draw::Layout::new(size.0 as f32, size.1 as f32);
+        let at = |b| {
+            let r = l.buttons().into_iter().find(|(x, _)| *x == b).unwrap().1;
+            Touch { id: 3, x: r[0] + r[2] / 2.0, y: r[1] + r[3] / 2.0 }
+        };
+        // A first start: the defaults (the map in races, the pad in menus).
+        let mut o = OnScreen::new(Options::default());
+        o.set_map_store(dir.clone());
+        o.companion_size(Some(size));
+        assert_eq!((o.map.view, o.map.style), (map::View::Course, MapStyle::Outline));
+        assert_eq!(o.mode, CompanionMode::Auto);
+        assert!(!dir.join(PREFS_FILE).exists(), "nothing kept before a choice");
+        // The choices: the view, the style, then the controller.
+        race_on(&mut o);
+        for b in [crate::map::Button::View, crate::map::Button::Style, crate::map::Button::Pad] {
+            o.companion_touches(&[at(b)]);
+            o.companion_touches(&[]);
+        }
+        assert_eq!(o.mode, CompanionMode::Pad);
+        // The next start has them back.
+        let mut n = OnScreen::new(Options::default());
+        n.set_map_store(dir.clone());
+        assert_eq!((n.map.view, n.map.style), (map::View::Follow, MapStyle::Pixel));
+        assert_eq!(n.mode, CompanionMode::Pad);
+        // Back to the map: kept too (the map in races again).
+        n.companion_size(Some(size));
+        let chip = centre_of(n.companion.as_ref().unwrap(), Role::Map);
+        n.companion_touches(&[chip]);
+        let mut m = OnScreen::new(Options::default());
+        m.set_map_store(dir.clone());
+        assert_eq!(m.mode, CompanionMode::Auto);
+        assert_eq!((m.map.view, m.map.style), (map::View::Follow, MapStyle::Pixel));
+        // A setting that fixes the screen wins over the remembered pad.
+        let mut c = OnScreen::new(Options { companion: CompanionShows::MapOnly, ..Options::default() });
+        c.set_map_store(dir.clone());
+        assert_eq!(c.mode, CompanionMode::MapOnly);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

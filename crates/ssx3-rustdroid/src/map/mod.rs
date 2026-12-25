@@ -67,6 +67,14 @@ pub enum Style {
 }
 
 impl View {
+    /// The name `parse` reads back.
+    pub fn name(self) -> &'static str {
+        match self {
+            View::Course => "course",
+            View::Follow => "follow",
+        }
+    }
+
     pub fn parse(v: &str) -> Option<Self> {
         match v.trim().to_ascii_lowercase().as_str() {
             "course" | "full" | "overview" => Some(View::Course),
@@ -77,6 +85,14 @@ impl View {
 }
 
 impl Style {
+    /// The name `parse` reads back.
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Outline => "outline",
+            Style::Pixel => "pixel",
+        }
+    }
+
     pub fn parse(v: &str) -> Option<Self> {
         match v.trim().to_ascii_lowercase().as_str() {
             "outline" | "smooth" => Some(Style::Outline),

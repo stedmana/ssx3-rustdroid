@@ -24,11 +24,13 @@ use wgpu::rwh::{AndroidDisplayHandle, HasWindowHandle, RawDisplayHandle};
 
 use ssx3_engine::ssx3_ps2::gpu::GpuContext;
 
+use crate::framegen::FrameGen;
+
 use crate::overlay::Painter;
 use crate::ui::Quad;
 use crate::window::Lease;
 
-const BLIT: &str = r#"
+pub(crate) const BLIT: &str = r#"
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
@@ -42,6 +44,15 @@ struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 // Into an sRGB target (or view): the hardware encodes.
 @fragment fn fs(v: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(textureSample(tex, smp, v.uv).rgb, 1.0);
+}
+// A sampled image that holds sRGB-encoded values in a UNORM texture (the
+// frame generation's buffers) into an sRGB target (or view): decode, the
+// hardware encodes again. Into a UNORM target `fs` copies it as it is.
+@fragment fn fs_decode(v: VsOut) -> @location(0) vec4<f32> {
+    let c = textureSample(tex, smp, v.uv).rgb;
+    let lo = c / 12.92;
+    let hi = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return vec4<f32>(select(hi, lo, c <= vec3<f32>(0.04045)), 1.0);
 }
 // Into a UNORM target without an sRGB view (no SURFACE_VIEW_FORMATS and no
 // sRGB surface format): encode here.
@@ -82,6 +93,44 @@ pub struct Presenter {
     /// The pixel image's texture (made at its size).
     pixels: Option<(wgpu::Texture, wgpu::TextureView, u32, u32)>,
     painter: Painter,
+    /// Draws images that hold encoded sRGB values in a UNORM texture (the
+    /// generated frames).
+    pipeline_encoded: wgpu::RenderPipeline,
+    ctx: &'static GpuContext,
+    fg: Fg,
+    /// Frames shown while waiting for the model.
+    fg_waited: u32,
+}
+
+/// Frame generation of this presenter.
+enum Fg {
+    Off,
+    /// Asked for; started with the first game frame (the library takes a
+    /// moment to start).
+    Pending(FgConfig),
+    On(FrameGen),
+}
+
+/// What [`Presenter::enable_framegen`] asks for.
+#[derive(Clone)]
+pub struct FgConfig {
+    pub mult: u32,
+    pub model_dir: std::path::PathBuf,
+    pub flow_scale: f32,
+    pub performance: bool,
+    /// Wait on the CPU instead of with sync files.
+    pub sync_host: bool,
+}
+
+/// How [`Presenter::present_with`] samples its image.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The renderer's image (an sRGB view), filtered.
+    Image,
+    /// A small pixel image, nearest-neighbour.
+    Pixels,
+    /// A generated frame: encoded values in a UNORM texture.
+    Encoded,
 }
 
 /// How a presenter hands frames to the display.
@@ -196,27 +245,33 @@ impl Presenter {
             label: Some("android-blit"),
             source: wgpu::ShaderSource::Wgsl(BLIT.into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("android-blit"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(if encode { "fs_encode" } else { "fs" }),
-                targets: &[Some(view_format.into())],
-                compilation_options: Default::default(),
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make = |entry: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("android-blit"),
+                layout: None,
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry),
+                    targets: &[Some(view_format.into())],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = make(if encode { "fs_encode" } else { "fs" });
+        // Encoded values: copied as they are into a UNORM target, decoded for
+        // an sRGB one.
+        let pipeline_encoded = make(if encode { "fs" } else { "fs_decode" });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("android-blit"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -231,6 +286,10 @@ impl Presenter {
         });
         let painter = Painter::new(&device, view_format, encode);
         Ok(Self {
+            pipeline_encoded,
+            ctx,
+            fg: Fg::Off,
+            fg_waited: 0,
             nearest,
             pixels: None,
             painter,
@@ -244,6 +303,11 @@ impl Presenter {
             pipeline,
             sampler,
         })
+    }
+
+    /// Turn frame generation on for the game's frames ([`Presenter::present_game`]).
+    pub fn enable_framegen(&mut self, config: FgConfig) {
+        self.fg = Fg::Pending(config);
     }
 
     /// The window was revoked or replaced: drop this presenter.
@@ -321,7 +385,7 @@ impl Presenter {
             },
         );
         let image = (view.clone(), w, h);
-        self.present_with(Some(&image), true, clear, quads)
+        self.present_with(Some(&image), Source::Pixels, clear, quads, None)
     }
 
     /// Draw `image` (a view and its size; `None`: only `clear`) centred at
@@ -332,15 +396,74 @@ impl Presenter {
         clear: wgpu::Color,
         quads: &[Quad],
     ) -> Result<(), Skipped> {
-        self.present_with(image, false, clear, quads)
+        self.present_with(image, Source::Image, clear, quads, None)
+    }
+
+    /// [`Presenter::present`] for a frame of the game: with frame generation
+    /// on, the generated frames come first, then the game's.
+    pub fn present_game(
+        &mut self,
+        image: Option<&(wgpu::TextureView, u32, u32)>,
+        clear: wgpu::Color,
+        quads: &[Quad],
+    ) -> Result<(), Skipped> {
+        if let (Some(img), true) = (image, !matches!(self.fg, Fg::Off)) {
+            // The model is downloaded in the background when frame generation
+            // is first turned on: the game goes on without until it is there.
+            let waiting = matches!(&self.fg, Fg::Pending(c) if !crate::framegen::model_ready(&c.model_dir));
+            if waiting {
+                if self.fg_waited % 300 == 0 {
+                    log::info!("frame generation: waiting for the MAKO-FG model to download");
+                }
+                self.fg_waited += 1;
+            } else if let Fg::Pending(c) = &self.fg {
+                self.fg = match FrameGen::new(
+                    self.ctx,
+                    c.mult,
+                    &c.model_dir,
+                    c.flow_scale,
+                    c.performance,
+                    c.sync_host,
+                ) {
+                    Ok(f) => Fg::On(f),
+                    Err(e) => {
+                        log::error!("frame generation is off: {e}");
+                        Fg::Off
+                    }
+                };
+            }
+            let made = match &mut self.fg {
+                Fg::On(f) => Some(f.process(img)),
+                _ => None,
+            };
+            match made {
+                Some(Ok(frames)) => {
+                    for g in &frames {
+                        let shown = (g.view.clone(), g.w, g.h);
+                        if let Err(Skipped::Lost) =
+                            self.present_with(Some(&shown), Source::Encoded, clear, quads, g.wait)
+                        {
+                            return Err(Skipped::Lost);
+                        }
+                    }
+                }
+                Some(Err(e)) => {
+                    log::error!("frame generation is off: {e}");
+                    self.fg = Fg::Off;
+                }
+                None => {}
+            }
+        }
+        self.present_with(image, Source::Image, clear, quads, None)
     }
 
     fn present_with(
         &mut self,
         image: Option<&(wgpu::TextureView, u32, u32)>,
-        nearest: bool,
+        source: Source,
         clear: wgpu::Color,
         quads: &[Quad],
+        wait: Option<ash::vk::Semaphore>,
     ) -> Result<(), Skipped> {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
@@ -360,7 +483,11 @@ impl Presenter {
         let bind_group = image.map(|(view, _, _)| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("android-blit"),
-                layout: &self.pipeline.get_bind_group_layout(0),
+                layout: &if source == Source::Encoded {
+                    self.pipeline_encoded.get_bind_group_layout(0)
+                } else {
+                    self.pipeline.get_bind_group_layout(0)
+                },
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -368,7 +495,7 @@ impl Presenter {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::Sampler(if nearest {
+                        resource: wgpu::BindingResource::Sampler(if source == Source::Pixels {
                             &self.nearest
                         } else {
                             &self.sampler
@@ -405,11 +532,23 @@ impl Presenter {
                     *iw as f32 / (*ih).max(1) as f32,
                 );
                 pass.set_viewport(x, y, w, h, 0.0, 1.0);
-                pass.set_pipeline(&self.pipeline);
+                pass.set_pipeline(if source == Source::Encoded {
+                    &self.pipeline_encoded
+                } else {
+                    &self.pipeline
+                });
                 pass.set_bind_group(0, bg, &[]);
                 pass.draw(0..3, 0..1);
             }
             self.painter.draw(&mut pass, quads.len(), sw, sh);
+        }
+        if let Some(w) = wait {
+            // The library's work on this frame (a sync file imported as a
+            // semaphore): the submission below waits for it on the GPU.
+            // SAFETY: the hal queue only stages the wait for the next submit.
+            if let Some(q) = unsafe { self.queue.as_hal::<wgpu::hal::api::Vulkan>() } {
+                q.add_wait_semaphore(w, None, ash::vk::PipelineStageFlags::FRAGMENT_SHADER);
+            }
         }
         self.queue.submit(std::iter::once(enc.finish()));
         self.queue.present(frame);

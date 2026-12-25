@@ -254,6 +254,28 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
     }
     let fr = crate::settings::frame_rate(&mut settings, display_max);
     crate::bridge::set_frame_rate(fr.display);
+    // Frame generation: the shared-image extensions must be on the game's
+    // device, so before the engine makes it.
+    if fr.framegen > 1 {
+        ssx3_engine::ssx3_ps2::gpu::set_extra_device_extensions(crate::framegen::DEVICE_EXTENSIONS);
+        let flow = settings
+            .get(crate::settings::frontend::FRAMEGEN_FLOW)
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .map_or(0.5, |p| (p / 100.0).clamp(0.25, 1.0));
+        runner.fg = Some(crate::present::FgConfig {
+            mult: fr.framegen,
+            model_dir: crate::framegen::model_dir(&paths.save_root),
+            flow_scale: flow,
+            performance: false,
+            sync_host: settings.get(crate::settings::frontend::FRAMEGEN_SYNC).as_deref() == Some("host"),
+        });
+        log::info!(
+            "frame generation x{} (RUSTDROID_FRAMEGEN): the game at {} Hz shown at {} Hz, motion search scale {flow:.2}",
+            fr.framegen,
+            fr.tick,
+            fr.display
+        );
+    }
     log::info!(
         "frame rate {} (asked {}, display up to {:?} Hz), game rate {} Hz",
         fr.display,
@@ -375,6 +397,8 @@ struct Runner {
     script: Vec<crate::input::script::Press>,
     /// A custom Vulkan driver whose start marker is still there.
     vk: Option<crate::vkdriver::Active>,
+    /// Frame generation (`RUSTDROID_FRAMEGEN`), for each main presenter.
+    fg: Option<crate::present::FgConfig>,
 }
 
 impl Runner {
@@ -407,6 +431,7 @@ impl Runner {
             hz_seen: 0,
             script: Vec::new(),
             vk: None,
+            fg: None,
         }
     }
 
@@ -480,7 +505,10 @@ impl Runner {
         };
         let generation = lease.generation();
         match Presenter::new(ctx, window, lease, Pacing::Display) {
-            Ok(p) => {
+            Ok(mut p) => {
+                if let Some(c) = &self.fg {
+                    p.enable_framegen(c.clone());
+                }
                 self.presenter = Some(p);
                 self.failed = None;
                 self.sized = false;
@@ -793,7 +821,7 @@ impl Runner {
                 self.onscreen.main_quads(&mut self.quads);
                 let p = self.presenter.as_mut().unwrap();
                 let t = Instant::now();
-                match p.present(image.as_ref(), colour::BLACK, &self.quads) {
+                match p.present_game(image.as_ref(), colour::BLACK, &self.quads) {
                     Ok(()) => {
                         let now = Instant::now();
                         let dt = clock.presented(now);

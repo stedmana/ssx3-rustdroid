@@ -115,8 +115,11 @@ pub struct FrameRate {
     /// display cannot show it.
     pub display: u32,
     /// The engine's tick rate (`SSX3_TICK_HZ`): `display`, unless the file
-    /// sets `SSX3_TICK_HZ` itself.
+    /// sets `SSX3_TICK_HZ` itself (with frame generation, the game's own 60).
     pub tick: u32,
+    /// Frames shown per game frame by frame generation (`RUSTDROID_FRAMEGEN`):
+    /// 1 when it is off or the display cannot run at the rate it needs.
+    pub framegen: u32,
 }
 
 /// The frame rates the app offers (`RUSTDROID_FRAME_RATE`); anything else in
@@ -141,8 +144,13 @@ pub fn frame_rate(s: &mut Settings, display_max: Option<f32>) -> FrameRate {
         Some(max) if requested > 60 && (requested as f32) > max * 1.01 => 60,
         _ => requested,
     };
+    // Frame generation: the display shows the game's rate times the
+    // multiplier, and the game itself runs at 60.
+    let fg = framegen_multiplier(s);
+    let framegen = if fg > 1 && display == 60 * fg { fg } else { 1 };
     let tick = match s.in_file("SSX3_TICK_HZ") {
         true => parse("SSX3_TICK_HZ").unwrap_or(60),
+        false if framegen > 1 => 60,
         false => display,
     };
     if tick != 60 && !s.in_file("SSX3_TICK_HZ") {
@@ -152,16 +160,28 @@ pub fn frame_rate(s: &mut Settings, display_max: Option<f32>) -> FrameRate {
         requested,
         display,
         tick,
+        framegen,
+    }
+}
+
+/// The frames per game frame `RUSTDROID_FRAMEGEN` asks for: 2 for `mako`
+/// (MAKO-FG, one generated frame between two game frames), else 1.
+pub fn framegen_multiplier(s: &Settings) -> u32 {
+    match s.get(frontend::FRAMEGEN).as_deref().map(str::trim) {
+        Some("mako") | Some("mako2") | Some("x2") => 2,
+        _ => 1,
     }
 }
 
 /// The frame rate the settings ask for: `RUSTDROID_FRAME_RATE` (read as the
 /// offered rate at or below it), else a legacy `SSX3_TICK_HZ`, else 60.
 pub fn requested_frame_rate(s: &Settings) -> u32 {
-    parse_rate(s, frontend::FRAME_RATE)
+    let asked = parse_rate(s, frontend::FRAME_RATE)
         .map(|n| FRAME_RATES.iter().copied().rfind(|&r| r <= n).unwrap_or(60))
         .or_else(|| parse_rate(s, "SSX3_TICK_HZ"))
-        .unwrap_or(60)
+        .unwrap_or(60);
+    // Frame generation needs the display at the game's 60 times its multiplier.
+    asked.max(60 * framegen_multiplier(s))
 }
 
 fn parse_rate(s: &Settings, key: &str) -> Option<u32> {
@@ -235,9 +255,23 @@ pub mod frontend {
     pub const MAP_STYLE: &str = "RUSTDROID_MAP_STYLE";
     /// Race map redraws per second (default 30).
     pub const MAP_FPS: &str = "RUSTDROID_MAP_FPS";
+    /// Frame generation (`framegen.rs`): `off` (default) or `mako` (MAKO-FG:
+    /// one generated frame between two game frames, 60 game frames shown as
+    /// 120 on a 120 Hz screen).
+    pub const FRAMEGEN: &str = "RUSTDROID_FRAMEGEN";
+    /// The frame generation's motion search scale in percent (25 to 100,
+    /// default 50): lower is faster and coarser.
+    pub const FRAMEGEN_FLOW: &str = "RUSTDROID_FRAMEGEN_FLOW";
+    /// How the two GPU devices of the frame generation wait for each other:
+    /// unset (sync files, the CPU never waits) or `host` (the CPU waits for
+    /// each copy and for the library; for finding faults).
+    pub const FRAMEGEN_SYNC: &str = "RUSTDROID_FRAMEGEN_SYNC";
     /// Every front-end key.
     pub const ALL: &[&str] = &[
         FRAME_RATE,
+        FRAMEGEN,
+        FRAMEGEN_FLOW,
+        FRAMEGEN_SYNC,
         VK_DRIVER,
         VK_DRIVER_ENV,
         COMPANION,
@@ -452,6 +486,41 @@ mod tests {
         );
         app_defaults(&mut s);
         assert_eq!(s.get("SSX3_GPU_VU_SKIP").as_deref(), Some("mat1"));
+    }
+
+    #[test]
+    fn frame_generation_asks_for_twice_the_display_rate() {
+        let fr = |text: &str, max: Option<f32>| {
+            let mut s = Settings::from_text(text);
+            let r = frame_rate(&mut s, max);
+            (r.requested, r.display, r.tick, r.framegen, s.get("SSX3_TICK_HZ"))
+        };
+        // On a 120 Hz screen: 120 shown, the game at 60, one generated frame.
+        assert_eq!(
+            fr("RUSTDROID_FRAMEGEN=mako
+", Some(120.0)),
+            (120, 120, 60, 2, None)
+        );
+        assert_eq!(fr("RUSTDROID_FRAMEGEN=mako
+", None).3, 2);
+        // A screen that stays at 60: no frame generation, the game as ever.
+        assert_eq!(
+            fr("RUSTDROID_FRAMEGEN=mako
+", Some(60.0)),
+            (120, 60, 60, 1, None)
+        );
+        // Off, or something else: nothing changes.
+        assert_eq!(fr("RUSTDROID_FRAMEGEN=off
+", Some(120.0)), (60, 60, 60, 1, None));
+        assert_eq!(fr("", Some(120.0)).3, 1);
+        // The 120 fps game (tick 120) is its own thing: no frame generation
+        // on top of it needs 240 Hz.
+        assert_eq!(
+            fr("RUSTDROID_FRAMEGEN=mako
+RUSTDROID_FRAME_RATE=120
+", Some(120.0)).3,
+            2
+        );
     }
 
     #[test]

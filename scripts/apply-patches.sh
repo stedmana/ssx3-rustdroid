@@ -8,6 +8,8 @@
 # build. A patch that neither applies nor is already there stops the
 # script (the submodule moved on: refresh the patch, see patches/README.md).
 # --check: only report each patch's state (applied / missing), change nothing.
+# A patch counts as applied when it reverse-applies with no context required
+# (-C0): a later patch may change the lines around its hunks.
 # --revert: take the applied patches out again, in reverse order (before
 # moving the submodule to another commit; other changes in ssx3/ stay).
 set -eu
@@ -28,8 +30,8 @@ if [ $mode = revert ]; then
         [ -f "$p" ] && set -- "$p" "$@"
     done
     for p in "$@"; do
-        if git -C "$ROOT/ssx3" apply --reverse --check "$p" 2>/dev/null; then
-            git -C "$ROOT/ssx3" apply --reverse "$p"
+        if git -C "$ROOT/ssx3" apply --reverse --check -C0 "$p" 2>/dev/null; then
+            git -C "$ROOT/ssx3" apply --reverse -C0 "$p"
             echo "reverted $(basename "$p")" >&2
         fi
     done
@@ -39,7 +41,7 @@ status=0
 for p in "$ROOT"/patches/*.patch; do
     [ -f "$p" ] || continue
     name=$(basename "$p")
-    if git -C "$ROOT/ssx3" apply --reverse --check "$p" 2>/dev/null; then
+    if git -C "$ROOT/ssx3" apply --reverse --check -C0 "$p" 2>/dev/null; then
         [ $mode = check ] && echo "applied  $name"
     elif [ $mode = check ]; then
         echo "missing  $name"

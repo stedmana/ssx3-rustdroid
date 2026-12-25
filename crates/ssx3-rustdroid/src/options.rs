@@ -16,8 +16,8 @@
 //! | `RUSTDROID_ADPF` | `0`, `1` | An ADPF performance hint session (Android 13+) for the engine and render threads. |
 //! | `RUSTDROID_NICE` | unset, `-20`..`19` | The engine thread's nice value. |
 //! | `RUSTDROID_COMPANION` | `map`, `pad`, `map-only`, `off` | What a second screen shows: the live race map in races and the pad in menus (`map`), always the touch pad, the map in races and nothing else (no touch controls), or nothing (black). A chip on each of the first two switches. |
-//! | `RUSTDROID_MAP_VIEW` | `course`, `follow` | The map's first view: the whole course, or following the player. |
-//! | `RUSTDROID_MAP_STYLE` | `outline`, `pixel` | The map's first style: smooth outlines, or pixel art. |
+//! | `RUSTDROID_MAP_VIEW` | `course`, `follow` | The map's first view: the whole course, or following the player. After a change on the bottom screen, the last choice is kept and used instead. |
+//! | `RUSTDROID_MAP_STYLE` | `outline`, `pixel` | The map's first style: smooth outlines, or pixel art. After a change on the bottom screen, the last choice is kept and used instead. |
 //! | `RUSTDROID_MAP_FPS` | `30` (5-60) | How often the map is redrawn while a race runs. |
 //! | `RUSTDROID_FPS` (or `RUSTDROID_SHOW_FPS=1`: top left) | `off`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `companion` | The FPS readout (fps, 1% low, frame time, a graph; `fps.rs`): a corner of the main screen, or the second screen. |
 //!

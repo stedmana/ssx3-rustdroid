@@ -1,0 +1,585 @@
+--- a/crates/ssx3-gfx/src/lib.rs
++++ b/crates/ssx3-gfx/src/lib.rs
+@@ -22,6 +22,7 @@
+ mod bake_blur;
+ pub mod debug;
+ mod depth_query;
++mod gpu_timing;
+ mod draw;
+ pub mod gs;
+ mod options;
+@@ -200,6 +201,8 @@
+     /// Per frame (summed): passes begun, colour snapshots, depth snapshots,
+     /// target switches, draws, frame copied into snapshots (%).
+     pass_counts: [u64; 6],
++    /// Per-pass GPU timestamps (`SSX3_GFX_GPUTIME`, `gpu_timing.rs`).
++    gpu_timer: Option<std::sync::Arc<gpu_timing::GpuTimer>>,
+     /// The image on screen, for presenting (sRGB view allowed).
+     present: Vec<wgpu::Texture>,
+     /// Vertex and uniform buffers, kept across frames (grown as needed).
+@@ -520,6 +523,7 @@
+         );
+         let shared = Arc::new(Shared::default());
+         let depth_query = depth_query::DepthQuery::new(&dev);
++        let gpu_timer = gpu_timing::GpuTimer::new(&dev, &queue);
+         let bake_blur = bake_blur::BakeBlur::new(&dev);
+         Renderer(
+             Arc::new(Mutex::new(Inner {
+@@ -569,6 +573,7 @@
+                 timing: (0, [0.0; 4]),
+                 depth_parts: [0.0; 3],
+                 pass_counts: [0; 6],
++                gpu_timer,
+                 present: Vec::new(),
+                 staged: None,
+                 vbuf: None,
+@@ -1175,6 +1180,9 @@
+         self.timing = (0, [0.0; 4]);
+         self.depth_parts = [0.0; 3];
+         self.pass_counts = [0; 6];
++        if let Some(g) = &self.gpu_timer {
++            g.reset();
++        }
+         DEPTH_POLLS.store(0, std::sync::atomic::Ordering::Relaxed);
+         gpu_wait::reset();
+     }
+@@ -1196,7 +1204,11 @@
+             "; GPU waits per frame (calls x ms): {}; depth polls {:.1}",
+             gpu_wait::report(n),
+             DEPTH_POLLS.load(std::sync::atomic::Ordering::Relaxed) as f64 / n
+-        )
++        ) + &self
++            .gpu_timer
++            .as_ref()
++            .map(|g| g.report())
++            .unwrap_or_default()
+     }
+ 
+     /// With a [`VuOffload`] and no render thread (the browser): start this
+@@ -2254,9 +2266,31 @@
+                 cut_groups.push((bg, first, n));
+             }
+         }
++        // GPU timing (`gpu_timing.rs`): an empty timed pass in a command buffer
++        // of its own, submitted with the frame's, so the time from its end to
++        // the first timed pass is the Bezier prepass.
++        let gt = self.gpu_timer.clone();
++        let mut enc0 = None;
++        if let Some(g) = &gt {
++            g.begin_frame(&self.dev);
++            if bezier_pre.is_some() {
++                let mut e = self.dev.create_command_encoder(&Default::default());
++                drop(e.begin_compute_pass(&wgpu::ComputePassDescriptor {
++                    label: Some("ssx3-gfx gpu time marker"),
++                    timestamp_writes: g.compute(gpu_timing::BEZIER),
++                }));
++                enc0 = Some(e);
++            }
++        }
+         let t = self.targets.as_ref().expect("targets");
+-        let cv = t.color.create_view(&Default::default());
+-        let dv = t.depth.create_view(&Default::default());
++        // The main target's views the frame's passes draw to, in a cell so
++        // that a later patch can switch them.
++        let cur = std::cell::RefCell::new((
++            t.color.create_view(&Default::default()),
++            t.depth.create_view(&Default::default()),
++            t.w,
++            t.h,
++        ));
+         let mut enc = self.dev.create_command_encoder(&Default::default());
+         let main = self.gs.main_fbp;
+         // The Bezier prepass, before the draws that read its records.
+@@ -2341,7 +2375,9 @@
+                     }),
+                     stencil_ops: None,
+                 }),
+-                timestamp_writes: None,
++                timestamp_writes: gt.as_ref().and_then(|g| {
++                    g.render(gpu_timing::SHADOW, gpu_timing::Meta { main: false, w: sh.size, h: sh.size, draws: 0 })
++                }),
+                 occlusion_query_set: None,
+                 multiview_mask: None,
+             });
+@@ -2387,14 +2423,23 @@
+             }
+         }
+         let rts = &self.rts;
++        let msize = std::cell::Cell::new((t.w, t.h));
++        // The display buffer (target `dfbp`) drawn on another texture than
++        // its own, once `dov` is set.
++        let dfbp = self.display_fbp;
++        let dov: std::cell::RefCell<Option<(wgpu::TextureView, wgpu::TextureView)>> =
++            std::cell::RefCell::new(None);
+         let mut counts = [0u64; 6];
+         let mut copied = 0u64;
+         // A pass on target `fbp`; depth starts cleared on a target's first
+         // pass of the frame.
+         let begin =
+-            |enc: &mut wgpu::CommandEncoder, fbp: u32, first: bool| -> wgpu::RenderPass<'static> {
++            |enc: &mut wgpu::CommandEncoder, fbp: u32, first: bool, cause: u8, draws: u32| -> wgpu::RenderPass<'static> {
+                 let (c, d) = if fbp == main {
+-                    (cv.clone(), dv.clone())
++                    let v = cur.borrow();
++                    (v.0.clone(), v.1.clone())
++                } else if let (Some(v), true) = (dov.borrow().as_ref(), Some(fbp) == dfbp) {
++                    (v.0.clone(), v.1.clone())
+                 } else {
+                     let r = &rts[&fbp];
+                     (
+@@ -2402,6 +2447,12 @@
+                         r.depth.create_view(&Default::default()),
+                     )
+                 };
++                let meta = gpu_timing::Meta {
++                    main: fbp == main,
++                    w: if fbp == main { msize.get().0 } else { rts[&fbp].color.width() },
++                    h: if fbp == main { msize.get().1 } else { rts[&fbp].color.height() },
++                    draws,
++                };
+                 enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                     label: Some("ssx3-gfx frame"),
+                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+@@ -2433,7 +2484,7 @@
+                         }),
+                         stencil_ops: None,
+                     }),
+-                    timestamp_writes: None,
++                    timestamp_writes: gt.as_ref().and_then(|g| g.render(cause, meta)),
+                     occlusion_query_set: None,
+                     multiview_mask: None,
+                 })
+@@ -2442,7 +2493,7 @@
+         let mut started: ssx3_core::hash::HashSet<u32> = Default::default();
+         let mut cur_target = main;
+         started.insert(main);
+-        let mut pass = begin(&mut enc, main, true);
++        let mut pass = begin(&mut enc, main, true, gpu_timing::FIRST, 0);
+         counts[0] += 1;
+         pass.set_vertex_buffer(0, vbuf.slice(..));
+         // The pass state last set (each command only when it changes; a new
+@@ -2527,7 +2578,7 @@
+                 if k == hud_at {
+                     po.before_hud(&self.dev, &self.queue, &mut enc, &post_frame, &opts);
+                 }
+-                pass = begin(&mut enc, cur_target, false);
++                pass = begin(&mut enc, cur_target, false, gpu_timing::POST, counts[4] as u32);
+                 counts[0] += 1;
+                 pass.set_vertex_buffer(0, vbuf.slice(..));
+                 last = Last::default();
+@@ -2539,7 +2590,7 @@
+                 depth_taken = true;
+                 drop(pass);
+                 take_depth(&mut enc);
+-                pass = begin(&mut enc, cur_target, false);
++                pass = begin(&mut enc, cur_target, false, gpu_timing::DEPTH, counts[4] as u32);
+                 counts[0] += 1;
+                 pass.set_vertex_buffer(0, vbuf.slice(..));
+                 last = Last::default();
+@@ -2623,9 +2674,16 @@
+                 if snapshot && !date_only {
+                     changed = [u32::MAX, u32::MAX, 0, 0];
+                 }
++                let cause = if snapshot && !date_only {
++                    gpu_timing::SNAPSHOT
++                } else if snapshot || zsnapshot {
++                    gpu_timing::DATE
++                } else {
++                    gpu_timing::SWITCH
++                };
+                 cur_target = it.target;
+                 let first = started.insert(cur_target);
+-                pass = begin(&mut enc, cur_target, first);
++                pass = begin(&mut enc, cur_target, first, cause, counts[4] as u32);
+                 pass.set_vertex_buffer(0, vbuf.slice(..));
+                 last = Last::default();
+             }
+@@ -2719,7 +2777,7 @@
+                         },
+                     );
+                     probed.push(it.desc.clone());
+-                    pass = begin(&mut enc, cur_target, false);
++                    pass = begin(&mut enc, cur_target, false, gpu_timing::PROBE, counts[4] as u32);
+                     pass.set_vertex_buffer(0, vbuf.slice(..));
+                     last = Last::default();
+                 }
+@@ -2833,7 +2891,15 @@
+             buf
+         });
+         self.depth_parts[2] += t_buf.elapsed().as_secs_f64() * 1e3;
+-        let sub_idx = self.queue.submit(std::iter::once(enc.finish()));
++        if let Some(g) = &gt {
++            g.end_frame(&mut enc, counts[4] as u32);
++        }
++        let sub_idx = self
++            .queue
++            .submit(enc0.map(|e| e.finish()).into_iter().chain([enc.finish()]));
++        if let Some(g) = &gt {
++            g.after_submit();
++        }
+         let t_sub = web_time::Instant::now();
+         self.timing.1[2] += (t_sub - t_prepared).as_secs_f64() * 1e3;
+         // Hand over the previous frame's depth (none if it had none; a
+--- a/crates/ssx3-ps2/src/gpu.rs
++++ b/crates/ssx3-ps2/src/gpu.rs
+@@ -93,7 +93,9 @@
+         .request_device(&wgpu::DeviceDescriptor {
+             label: Some("ssx3-gs"),
+             required_limits: adapter.limits(),
+-            required_features: (if ssx3_core::config::var_os("SSX3_GS_PROFILE").is_some() {
++            required_features: (if ssx3_core::config::var_os("SSX3_GS_PROFILE").is_some()
++                || ssx3_core::config::var_os("SSX3_GFX_GPUTIME").is_some()
++            {
+                 adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+             } else {
+                 wgpu::Features::empty()
+diff --git a/crates/ssx3-gfx/src/gpu_timing.rs b/crates/ssx3-gfx/src/gpu_timing.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/ssx3-gfx/src/gpu_timing.rs
+@@ -0,0 +1,345 @@
++//! Per-pass GPU timing (`SSX3_GFX_GPUTIME=1`; `=2` adds the pass groups).
++//!
++//! Every pass the frame encoder records (the shadow map and the frame's
++//! render passes) writes a GPU timestamp at its start and at its end. The
++//! duration of a pass is the pass; the time between the end of one pass and
++//! the start of the next is what happens between them (the snapshot copy,
++//! the renderer's own post passes, the depth copy). Both are summed per
++//! *cause* of the pass: why the frame's pass was begun again. An empty timed
++//! compute pass before the frame's passes is a marker: the time from it to
++//! the first timed pass is the Bezier prepass.
++//!
++//! With `=2` the passes are also grouped by (cause, whether it draws into
++//! the main target, the target's size) with their draw counts, so the cost
++//! of a pass can be told apart into a part that grows with its draws and a
++//! part that does not.
++//!
++//! The timestamps are resolved into a small ring of buffers and read back
++//! a few frames later without waiting, so the measurement does not stall
++//! the frame. Needs `Features::TIMESTAMP_QUERY` (the engine asks for it when
++//! `SSX3_GFX_GPUTIME` or `SSX3_GS_PROFILE` is set). The result is part of
++//! `Gfx::timing_report`.
++
++use std::collections::HashMap;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, Mutex};
++
++/// Why a pass exists (what ended the one before it).
++pub const BEZIER: u8 = 0;
++pub const SHADOW: u8 = 1;
++pub const FIRST: u8 = 2;
++pub const SNAPSHOT: u8 = 3;
++pub const DATE: u8 = 4;
++pub const SWITCH: u8 = 5;
++pub const POST: u8 = 6;
++pub const DEPTH: u8 = 7;
++pub const PROBE: u8 = 8;
++pub const UPSCALE: u8 = 9;
++pub const HUD: u8 = 10;
++const NAMES: [&str; 11] = [
++    "bezier prepass (marker, gap = the prepass)",
++    "shadow map",
++    "first pass",
++    "after frame snapshot",
++    "after dest-alpha snapshot",
++    "after target switch",
++    "after AO/bloom/HUD passes",
++    "after depth copy",
++    "after probe",
++    "upscale",
++    "HUD, after the upscale",
++];
++
++/// Passes timed per frame (two queries each); more are not timed.
++const MAX_PASSES: u32 = 96;
++/// Frames in flight in the read-back ring.
++const SLOTS: usize = 4;
++
++/// What a pass is, for grouping.
++#[derive(Clone, Copy, Default)]
++pub struct Meta {
++    /// Draws into the main target.
++    pub main: bool,
++    pub w: u32,
++    pub h: u32,
++    /// The frame's draws counted before the pass began.
++    pub draws: u32,
++}
++
++struct Slot {
++    buf: wgpu::Buffer,
++    ready: Arc<AtomicBool>,
++    busy: bool,
++    labels: Vec<u8>,
++    metas: Vec<Meta>,
++    draws: u32,
++}
++
++#[derive(Default)]
++struct Agg {
++    frames: u64,
++    /// First pass start to last pass end, summed (ns).
++    span: f64,
++    pass: [f64; 11],
++    gap: [f64; 11],
++    count: [u64; 11],
++    dropped: u64,
++    /// (cause, main, w, h): passes, ns, draws, gap ns.
++    groups: HashMap<(u8, bool, u32, u32), (u64, f64, u64, f64)>,
++}
++
++struct State {
++    slots: Vec<Slot>,
++    labels: Vec<u8>,
++    metas: Vec<Meta>,
++    cur: Option<usize>,
++    agg: Agg,
++}
++
++pub struct GpuTimer {
++    qs: wgpu::QuerySet,
++    resolve: wgpu::Buffer,
++    period: f64,
++    detail: bool,
++    state: Mutex<State>,
++}
++
++impl GpuTimer {
++    /// None unless asked for and the device can.
++    pub fn new(dev: &wgpu::Device, queue: &wgpu::Queue) -> Option<Arc<GpuTimer>> {
++        let level = ssx3_core::config::var("SSX3_GFX_GPUTIME")?;
++        if !dev.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
++            return None;
++        }
++        let n = 2 * MAX_PASSES;
++        let qs = dev.create_query_set(&wgpu::QuerySetDescriptor {
++            label: Some("ssx3-gfx gpu time"),
++            ty: wgpu::QueryType::Timestamp,
++            count: n,
++        });
++        let size = n as u64 * 8;
++        let resolve = dev.create_buffer(&wgpu::BufferDescriptor {
++            label: Some("ssx3-gfx gpu time resolve"),
++            size,
++            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
++            mapped_at_creation: false,
++        });
++        let slots = (0..SLOTS)
++            .map(|_| Slot {
++                buf: dev.create_buffer(&wgpu::BufferDescriptor {
++                    label: Some("ssx3-gfx gpu time read"),
++                    size,
++                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
++                    mapped_at_creation: false,
++                }),
++                ready: Arc::new(AtomicBool::new(false)),
++                busy: false,
++                labels: Vec::new(),
++                metas: Vec::new(),
++                draws: 0,
++            })
++            .collect();
++        eprintln!("gfx: per-pass GPU timing on (SSX3_GFX_GPUTIME)");
++        Some(Arc::new(GpuTimer {
++            qs,
++            resolve,
++            period: queue.get_timestamp_period() as f64,
++            detail: level == "2",
++            state: Mutex::new(State {
++                slots,
++                labels: Vec::new(),
++                metas: Vec::new(),
++                cur: None,
++                agg: Agg::default(),
++            }),
++        }))
++    }
++
++    /// A frame starts: take in the frames whose timestamps have arrived.
++    pub fn begin_frame(&self, dev: &wgpu::Device) {
++        let _ = dev.poll(wgpu::PollType::Poll);
++        let mut st = self.state.lock().unwrap();
++        st.labels.clear();
++        st.metas.clear();
++        st.cur = None;
++        for i in 0..st.slots.len() {
++            if !(st.slots[i].busy && st.slots[i].ready.load(Ordering::Acquire)) {
++                continue;
++            }
++            let labels = std::mem::take(&mut st.slots[i].labels);
++            let metas = std::mem::take(&mut st.slots[i].metas);
++            let total_draws = st.slots[i].draws;
++            let n = labels.len();
++            let t: Vec<u64> = {
++                let slice = st.slots[i].buf.slice(0..n as u64 * 16);
++                let v = slice.get_mapped_range().expect("gpu timestamps");
++                let words: Vec<u64> = v
++                    .chunks_exact(8)
++                    .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
++                    .collect();
++                words
++            };
++            st.slots[i].buf.unmap();
++            st.slots[i].busy = false;
++            let p = self.period;
++            let detail = self.detail;
++            let agg = &mut st.agg;
++            for (k, &l) in labels.iter().enumerate() {
++                let (b, e) = (t[2 * k], t[2 * k + 1]);
++                let dur = e.saturating_sub(b) as f64 * p;
++                agg.pass[l as usize] += dur;
++                agg.count[l as usize] += 1;
++                let mut gap = 0.0;
++                if k > 0 {
++                    gap = b.saturating_sub(t[2 * k - 1]) as f64 * p;
++                    // (After the marker pass: the Bezier prepass.)
++                    let to = if k == 1 && labels[0] == BEZIER { BEZIER } else { l };
++                    agg.gap[to as usize] += gap;
++                }
++                if detail && l != BEZIER {
++                    let m = metas[k];
++                    let next = metas.get(k + 1).map_or(total_draws, |n| n.draws);
++                    let g = agg.groups.entry((l, m.main, m.w, m.h)).or_default();
++                    g.0 += 1;
++                    g.1 += dur;
++                    g.2 += next.saturating_sub(m.draws) as u64;
++                    g.3 += gap;
++                }
++            }
++            if n > 0 {
++                agg.span += t[2 * n - 1].saturating_sub(t[0]) as f64 * p;
++                agg.frames += 1;
++            }
++        }
++    }
++
++    /// The next pass's timestamp writes (None when over the limit).
++    pub fn render(&self, cause: u8, meta: Meta) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
++        let i = self.next(cause, meta)?;
++        Some(wgpu::RenderPassTimestampWrites {
++            query_set: &self.qs,
++            beginning_of_pass_write_index: Some(2 * i),
++            end_of_pass_write_index: Some(2 * i + 1),
++        })
++    }
++
++    pub fn compute(&self, cause: u8) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
++        let i = self.next(cause, Meta::default())?;
++        Some(wgpu::ComputePassTimestampWrites {
++            query_set: &self.qs,
++            beginning_of_pass_write_index: Some(2 * i),
++            end_of_pass_write_index: Some(2 * i + 1),
++        })
++    }
++
++    fn next(&self, cause: u8, meta: Meta) -> Option<u32> {
++        let mut st = self.state.lock().unwrap();
++        let i = st.labels.len() as u32;
++        if i >= MAX_PASSES {
++            st.agg.dropped += 1;
++            return None;
++        }
++        st.labels.push(cause);
++        st.metas.push(meta);
++        Some(i)
++    }
++
++    /// The frame's passes are recorded (`draws`: its draw count): resolve
++    /// into a free read-back slot.
++    pub fn end_frame(&self, enc: &mut wgpu::CommandEncoder, draws: u32) {
++        let mut st = self.state.lock().unwrap();
++        let n = st.labels.len() as u32;
++        if n == 0 {
++            return;
++        }
++        let Some(i) = st.slots.iter().position(|s| !s.busy) else {
++            return;
++        };
++        enc.resolve_query_set(&self.qs, 0..2 * n, &self.resolve, 0);
++        enc.copy_buffer_to_buffer(&self.resolve, 0, &st.slots[i].buf, 0, n as u64 * 16);
++        st.slots[i].labels = st.labels.clone();
++        st.slots[i].metas = st.metas.clone();
++        st.slots[i].draws = draws;
++        st.cur = Some(i);
++    }
++
++    /// The frame's encoder has been submitted: ask for the read-back.
++    pub fn after_submit(&self) {
++        let mut st = self.state.lock().unwrap();
++        let Some(i) = st.cur.take() else {
++            return;
++        };
++        let n = st.slots[i].labels.len() as u64;
++        let ready = st.slots[i].ready.clone();
++        ready.store(false, Ordering::Release);
++        st.slots[i].busy = true;
++        st.slots[i]
++            .buf
++            .slice(0..n * 16)
++            .map_async(wgpu::MapMode::Read, move |_| {
++                ready.store(true, Ordering::Release)
++            });
++    }
++
++    pub fn reset(&self) {
++        self.state.lock().unwrap().agg = Agg::default();
++    }
++
++    /// The per-frame means since the last reset.
++    pub fn report(&self) -> String {
++        let st = self.state.lock().unwrap();
++        let a = &st.agg;
++        if a.frames == 0 {
++            return "; gpu time: no frames".into();
++        }
++        let f = a.frames as f64;
++        let ms = |ns: f64| ns / f / 1e6;
++        let mut parts = Vec::new();
++        let (mut passes, mut gaps) = (0.0, 0.0);
++        for (i, name) in NAMES.iter().enumerate() {
++            if a.count[i] == 0 {
++                continue;
++            }
++            passes += a.pass[i];
++            gaps += a.gap[i];
++            parts.push(format!(
++                "{name} {:.1}x: pass {:.2} + gap {:.2}",
++                a.count[i] as f64 / f,
++                ms(a.pass[i]),
++                ms(a.gap[i])
++            ));
++        }
++        let mut s = format!(
++            "; gpu time per frame ({} frames): first pass start to last pass end {:.2} ms = passes {:.2} + between them {:.2}; {}{}",
++            a.frames,
++            ms(a.span),
++            ms(passes),
++            ms(gaps),
++            parts.join("; "),
++            if a.dropped > 0 {
++                format!("; {} passes not timed", a.dropped)
++            } else {
++                String::new()
++            }
++        );
++        if self.detail {
++            let mut g: Vec<_> = a.groups.iter().collect();
++            g.sort_by(|x, y| y.1 .1.total_cmp(&x.1 .1));
++            s += "; pass groups per frame (cause, target, passes x draws: ms in them + ms before them):";
++            for ((cause, main, w, h), (n, ns, draws, gap)) in g.into_iter().take(10) {
++                s += &format!(
++                    " [{} {} {}x{}: {:.1} x {:.0} = {:.2} + {:.2}]",
++                    NAMES[*cause as usize].trim_start_matches("after "),
++                    if *main { "main" } else { "other" },
++                    w,
++                    h,
++                    *n as f64 / f,
++                    *draws as f64 / f,
++                    ms(*ns),
++                    ms(*gap)
++                );
++            }
++        }
++        s
++    }
++}

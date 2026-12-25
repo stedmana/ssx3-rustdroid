@@ -90,6 +90,8 @@ object SettingsFile {
      * screen's `SSX3_TICK_HZ`, else 60. Mirrors `settings::frame_rate` (Rust).
      */
     fun frameRate(values: Map<String, String>): Int {
+        // Frame generation shows two frames per game frame: a 120 Hz display.
+        if (values["RUSTDROID_FRAMEGEN"]?.trim() == "mako") return 120
         val fr = values["RUSTDROID_FRAME_RATE"]?.trim()?.toIntOrNull()?.takeIf { it in 30..480 }
         if (fr != null) return if (fr >= 120) 120 else 60
         return values["SSX3_TICK_HZ"]?.trim()?.toIntOrNull()?.takeIf { it in 30..480 } ?: 60

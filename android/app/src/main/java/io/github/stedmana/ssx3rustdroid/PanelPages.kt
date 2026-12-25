@@ -217,6 +217,7 @@ class DriverPage(panel: SidePanel) : PanelPage(panel) {
                 append(listOf(d.version, d.vendor, d.author).filter { it.isNotEmpty() }.distinct().joinToString(" · "))
                 append("\n").append(DriverStore.mb(d.sizeBytes))
                 if (d.source.isNotEmpty()) append(" · from ").append(d.source)
+                if (d.id == DriverStore.RECOMMENDED.id) append("\nRecommended for an Adreno 7xx")
                 d.failed?.let { append("\nFailed the last time it was used: ").append(it) }
             }
             col.addView(
@@ -229,6 +230,22 @@ class DriverPage(panel: SidePanel) : PanelPage(panel) {
         }
 
         col.addView(Ui.section(c, "Get more"))
+        // Recommended for the Adreno 7xx the app was tuned on (docs/m9-optimisation.md): a direct
+        // download, so it does not wait for the release list.
+        val rec = DriverStore.RECOMMENDED
+        if ((generation == null || generation == rec.forGeneration) && installed.none { it.id == rec.id }) {
+            col.addView(
+                Ui.row(
+                    c, "Turnip 27.0.0-R2 (StevenMXZ v39)",
+                    "Recommended custom driver for an Adreno 7xx. On the AYN Thor it held the same smooth 60 fps as " +
+                        "the system driver in the heavy part of a race, where another Turnip build stuttered.\n" +
+                        DriverStore.mb(rec.sizeBytes),
+                    trailing = Ui.button(c, "Download", Ui.Kind.PRIMARY) { download(rec) }
+                        .apply { textSize = 12.5f }.also { Ui.setEnabledLook(it, downloading == null) },
+                ),
+                Ui.lpTop(c, 6),
+            )
+        }
         val buttons = Ui.hbox(c)
         buttons.addView(
             Ui.button(c, if (listing == null) "Browse downloads" else "Refresh list", Ui.Kind.PRIMARY) { fetch() }

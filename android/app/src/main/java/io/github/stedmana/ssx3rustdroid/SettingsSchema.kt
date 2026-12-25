@@ -39,9 +39,26 @@ object SettingsSchema {
                     listOf("" to "60 fps", "120" to "120 fps"),
                 ),
                 Choice(
+                    "RUSTDROID_FRAMEGEN", "Frame generation",
+                    "Experimental. MAKO-FG makes a frame between each two game frames: the game runs at 60 and the screen shows 120 (needs a 120 Hz screen; otherwise it stays off). " +
+                        "It costs GPU time, so the game's own frame rate can drop where the GPU was already busy. " +
+                        "The model (about 100 KB, MAKO FG by Eugenio Segala, CC BY-NC 4.0: non-commercial use only) is downloaded when you turn this on.",
+                    listOf("" to "Off", "mako" to "MAKO-FG ×2 (experimental)"),
+                ),
+                Choice(
+                    "RUSTDROID_FRAMEGEN_FLOW", "Frame generation: motion search",
+                    "How finely the frame generation looks for motion, as a share of the screen. Lower is faster and coarser.",
+                    listOf("" to "50%", "25" to "25%", "75" to "75%", "100" to "100%"),
+                ),
+                Choice(
                     "SSX3_RESOLUTION", "Render resolution",
-                    "The share of the screen's pixels the game is drawn at, scaled up to fill it. Lower is faster.",
-                    listOf("" to "100%", "50" to "50%", "75" to "75%", "150" to "150%", "200" to "200%"),
+                    "How big the 3D image is drawn, as a share of the screen's width and height, then scaled up to fill it. Lower is faster; 75% is 56% of the pixels, 50% is 25%.",
+                    listOf("" to "100%", "50" to "50%", "60" to "60%", "75" to "75%", "150" to "150%", "200" to "200%"),
+                ),
+                Choice(
+                    "SSX3_UPSCALE", "Upscaling",
+                    "With a render resolution below 100%: a sharper filter for the 3D image, or an experimental temporal upscaler that uses the last frames; the HUD and menus are drawn at the screen's full size.",
+                    listOf("" to "Off", "spatial" to "Sharper filter", "gsr2" to "Temporal (experimental)"),
                 ),
                 Choice(
                     "SSX3_ASPECT", "Aspect ratio",

@@ -1556,6 +1556,7 @@ dependencies = [
  "log",
  "mimalloc",
  "ndk",
+ "ndk-sys",
  "pollster",
  "ssx3-engine",
  "ssx3-racemap",
