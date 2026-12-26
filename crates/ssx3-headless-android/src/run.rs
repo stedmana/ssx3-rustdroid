@@ -149,6 +149,10 @@ pub fn run(opts: Options) {
         }
         let alive = engine.step();
         ran = f;
+        if probe.is_some() || slews.is_some() {
+            // The probes read RAM; the riders live in typed state.
+            engine.cpu_mut().flush_objects();
+        }
         if let Some(p) = probe.as_mut() {
             p.frame(f, &engine.cpu().bus.ram);
         }

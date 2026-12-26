@@ -791,6 +791,9 @@ impl Runner {
             {
                 let t = Instant::now();
                 self.map_read = Some(t);
+                // The AI and the riders live in the engine's typed state:
+                // write it into RAM before reading it there.
+                engine.cpu_mut().flush_objects();
                 self.onscreen.map_update(
                     ssx3_racemap::Ram::new(&engine.cpu().bus.ram),
                     start.elapsed().as_secs_f64(),
