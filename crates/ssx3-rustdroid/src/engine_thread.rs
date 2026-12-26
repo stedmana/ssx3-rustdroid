@@ -321,12 +321,12 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
     // Audio::Pull the stream reports what it holds, so catch-up keeps it fed.
     engine.setting_changed("SSX3_CATCHUP");
     log::info!("booted in {:.1} s", t0.elapsed().as_secs_f64());
-    if ssx3_engine::ssx3_iop::audio::output() == ssx3_engine::ssx3_iop::audio::Output::Pull {
+    if ssx3_engine::ssx3_audio::output() == ssx3_engine::ssx3_audio::Output::Pull {
         runner.audio = Some(crate::audio::AudioOutput::start(paths.cache_root.clone()));
     } else {
         log::info!(
             "audio: {:?} (SSX3_AUDIO)",
-            ssx3_engine::ssx3_iop::audio::output()
+            ssx3_engine::ssx3_audio::output()
         );
     }
     runner.ctx = gpu::context();

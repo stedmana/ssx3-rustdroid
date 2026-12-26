@@ -1,8 +1,8 @@
 diff --git a/crates/ssx3-game-base/src/tick.rs b/crates/ssx3-game-base/src/tick.rs
-index 8ea53260..da06c672 100644
+index e4f6fdae..02a0e3d2 100644
 --- a/crates/ssx3-game-base/src/tick.rs
 +++ b/crates/ssx3-game-base/src/tick.rs
-@@ -134,6 +134,43 @@ pub enum PerTick {
+@@ -135,6 +135,43 @@ pub enum PerTick {
  /// executable), so the rewrite changes that site only; hand-written ports
  /// load them from memory as well. Nothing is written at 60.
  pub const PER_TICK: &[(u32, u32, PerTick)] = &[
@@ -46,7 +46,7 @@ index 8ea53260..da06c672 100644
      // RiderGroundState_Update (0x13d818): low-speed lean braking keeps
      // 0.9 of the rider-relative velocity per update on flat ground.
      (0x0049_c0a8, 0x3f66_6666, PerTick::Decay),
-@@ -306,6 +343,7 @@ pub const AFFINE_B: &[(u32, u32)] = &[
+@@ -307,6 +344,7 @@ pub const AFFINE_B: &[(u32, u32)] = &[
      (0x0049_b894, 0x4194_25ed),
      (0x0049_c57c, 0x3cf5_c280),
      (0x0049_d2f4, 0x3d23_d710),

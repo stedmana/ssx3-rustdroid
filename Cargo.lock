@@ -1307,6 +1307,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx3-audio"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "objc2-audio-toolbox",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "ssx3-core",
+ "windows",
+]
+
+[[package]]
 name = "ssx3-core"
 version = "0.1.0"
 dependencies = [
@@ -1329,6 +1341,7 @@ version = "0.1.0"
 name = "ssx3-engine"
 version = "0.1.0"
 dependencies = [
+ "ssx3-audio",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
@@ -1573,6 +1586,7 @@ dependencies = [
  "ssx3-game-seg",
  "ssx3-game-sys",
  "ssx3-game-util",
+ "ssx3-game-visualfx",
 ]
 
 [[package]]
@@ -1615,6 +1629,7 @@ dependencies = [
  "ssx3-ee-rt",
  "ssx3-game-animation",
  "ssx3-game-base",
+ "ssx3-vu",
 ]
 
 [[package]]
@@ -1696,6 +1711,7 @@ dependencies = [
  "ssx3-ee-rt",
  "ssx3-game-base",
  "ssx3-game-input",
+ "ssx3-vu",
 ]
 
 [[package]]
@@ -1775,7 +1791,7 @@ dependencies = [
 name = "ssx3-iop"
 version = "0.1.0"
 dependencies = [
- "cpal",
+ "ssx3-audio",
  "ssx3-core",
 ]
 
@@ -1813,6 +1829,7 @@ name = "ssx3-ps2"
 version = "0.1.0"
 dependencies = [
  "pollster",
+ "ssx3-audio",
  "ssx3-core",
  "ssx3-ee-rt",
  "ssx3-iop",
@@ -1861,6 +1878,7 @@ dependencies = [
 name = "ssx3-snd"
 version = "0.1.0"
 dependencies = [
+ "ssx3-audio",
  "ssx3-iop",
 ]
 

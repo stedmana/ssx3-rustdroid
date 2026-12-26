@@ -2,9 +2,9 @@
 //! (`Audio::Pull`).
 //!
 //! The engine mixes 48 kHz stereo i16 into a ring of at most ~200 ms
-//! (`ssx3_iop::audio`); with `Audio::Pull` it opens no device of its own. This
+//! (`ssx3_engine::ssx3_audio`); with `Audio::Pull` it opens no device of its own. This
 //! module opens a low-latency AAudio stream in the same format and drains the
-//! ring from the stream's data callback (`ssx3_iop::audio::pull_into`),
+//! ring from the stream's data callback (`ssx3_engine::ssx3_audio::pull_into`),
 //! playing silence when it runs dry. Each callback also reports how much the
 //! stream itself holds (`report_buffered`, the stream's buffer size), so the
 //! engine's catch-up keeps the ring at the pacer's lead
@@ -43,7 +43,7 @@ use ndk::audio::{
     AudioPerformanceMode, AudioSharingMode, AudioStream, AudioStreamBuilder, AudioStreamState,
     AudioUsage,
 };
-use ssx3_engine::ssx3_iop::audio as engine_audio;
+use ssx3_engine::ssx3_audio as engine_audio;
 
 /// What the supervisor is told.
 enum Cmd {
