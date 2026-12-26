@@ -202,7 +202,16 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
             // plugins look for other discs next to it.
             Ok(paths.data_root.join(crate::paths::ISO_NAME))
         }
-        None => paths.find_iso(iso_override.as_deref()),
+        None => {
+            let pack = paths.data_root.join(crate::paths::PACK_NAME);
+            if iso_override.is_none() && crate::iso_source::install_pack(&pack) {
+                log::info!("disc image: the pack {}", pack.display());
+                // Only a name, as above.
+                Ok(paths.data_root.join(crate::paths::ISO_NAME))
+            } else {
+                paths.find_iso(iso_override.as_deref())
+            }
+        }
     };
     let iso = match iso {
         Ok(iso) => iso,
@@ -267,7 +276,10 @@ fn run(paths: AppPaths, rx: Receiver<Msg>, slot: Arc<WindowSlot<NativeWindow>>) 
             model_dir: crate::framegen::model_dir(&paths.save_root),
             flow_scale: flow,
             performance: false,
-            sync_host: settings.get(crate::settings::frontend::FRAMEGEN_SYNC).as_deref() == Some("host"),
+            sync_host: settings
+                .get(crate::settings::frontend::FRAMEGEN_SYNC)
+                .as_deref()
+                == Some("host"),
         });
         log::info!(
             "frame generation x{} (RUSTDROID_FRAMEGEN): the game at {} Hz shown at {} Hz, motion search scale {flow:.2}",
@@ -681,10 +693,7 @@ impl Runner {
                     engine.set_surface_size(w, h);
                     self.onscreen.main_size(w, h);
                     self.sized = true;
-                    log::info!(
-                        "rendering for a {w}x{h} surface (aspect box {:?})",
-                        engine.aspect_box()
-                    );
+                    log::info!("rendering for a {w}x{h} surface");
                 }
             }
             self.service_companion();
@@ -729,8 +738,9 @@ impl Runner {
                 if self.resumed && crate::bridge::paused() && (new_window || resized_now) {
                     if let Some(p) = self.presenter.as_mut() {
                         let image = engine.renderer().and_then(|r| r.present_view());
-                        if let Err(Skipped::Lost) = p.present(image.as_ref(), colour::BLACK, &[])
-                        {
+                        let (crop, aspect) = engine.menu_present();
+                        p.set_view(crop, aspect);
+                        if let Err(Skipped::Lost) = p.present(image.as_ref(), colour::BLACK, &[]) {
                             self.presenter = None;
                         }
                     }
@@ -746,6 +756,10 @@ impl Runner {
                     self.quads.clear();
                     self.onscreen.main_quads(&mut self.quads);
                     let image = engine.renderer().and_then(|r| r.present_view());
+                    if let Some(p) = self.presenter.as_mut() {
+                        let (crop, aspect) = engine.menu_present();
+                        p.set_view(crop, aspect);
+                    }
                     let p = self.presenter.as_mut().unwrap();
                     if let Err(Skipped::Lost) =
                         p.present(image.as_ref(), colour::BLACK, &self.quads)
@@ -817,6 +831,10 @@ impl Runner {
             }
             if adv.present {
                 let image = engine.renderer().and_then(|r| r.present_view());
+                if let Some(p) = self.presenter.as_mut() {
+                    let (crop, aspect) = engine.menu_present();
+                    p.set_view(crop, aspect);
+                }
                 self.quads.clear();
                 self.onscreen.main_quads(&mut self.quads);
                 let p = self.presenter.as_mut().unwrap();

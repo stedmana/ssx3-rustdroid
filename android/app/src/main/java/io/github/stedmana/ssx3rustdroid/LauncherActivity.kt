@@ -28,7 +28,7 @@ import java.io.File
  *   SHA-256: [Disc.check]) and kept with a persisted read grant; the screen
  *   says what is going on at each step. A verified disc waits for a tap on
  *   **Start**, where the one choice left is to play from the file (default)
- *   or copy it into app storage ([DiscCopier]).
+ *   or pack it into app storage ([DiscCopier]).
  * - **Every later launch** starts the game at once and finishes: the game's
  *   own menu (the left side panel, [SidePanel]) holds everything else. The
  *   setup screen only comes back when there is no disc (lost access, moved
@@ -99,6 +99,19 @@ class LauncherActivity : Activity() {
                 setBusy("Closing the game…")
                 afterGameExit { state = State.WELCOME; render() }
             }
+            ACTION_PACK -> {
+                setBusy("Closing the game…")
+                afterGameExit { state = State.VERIFIED; startCopy() }
+            }
+            ACTION_DELETE_ORIGINAL -> {
+                setupMode = true
+                setBusy("Closing the game…")
+                afterGameExit {
+                    state = State.VERIFIED
+                    render()
+                    confirmDelete()
+                }
+            }
             ACTION_IMPORT_SAVES -> {
                 importing = true
                 setBusy("Closing the game…")
@@ -159,7 +172,7 @@ class LauncherActivity : Activity() {
     /** Where the disc comes from now (the grant is checked: it can be lost). */
     private fun source(): Source? {
         val picked = Disc.load(this)
-        val copied = Disc.copyFile(this)?.takeIf { it.isFile }
+        val copied = Disc.stored(this)
         val inPlace = picked != null && picked.verified && picked.seekable && Disc.usable(this, picked.uri)
         if (inPlace && picked!!.mode == Disc.Mode.IN_PLACE) return Source.InPlace(picked)
         if (copied != null) return Source.Copied(copied)
@@ -258,9 +271,9 @@ class LauncherActivity : Activity() {
                 )
             }
             State.COPYING -> {
-                heroTitle.text = "Copying\nthe disc"
-                heroSub.text = "Into the app's storage. You can leave the app: the copy continues with a notification."
-                card.addView(Ui.title(c, "Copying", 20f))
+                heroTitle.text = "Packing\nthe disc"
+                heroSub.text = "Into the app's storage. You can leave the app: packing continues with a notification."
+                card.addView(Ui.title(c, "Packing", 20f))
                 val (frac, text) = copyProgress ?: (-1 to "Starting…")
                 card.addView(
                     Ui.progress(c).apply { isIndeterminate = frac < 0; if (frac >= 0) progress = frac },
@@ -369,7 +382,8 @@ class LauncherActivity : Activity() {
             },
         )
         val canInPlace = picked != null && picked.verified && picked.seekable && Disc.usable(this, picked.uri)
-        val hasCopy = Disc.copyFile(this)?.isFile == true
+        val hasCopy = Disc.stored(this) != null
+        val packed = Disc.packFile(this)?.isFile == true
         val copyChosen = picked != null && (picked.mode == Disc.Mode.COPY || !canInPlace) || src is Source.Copied
         if (picked != null && !(hasCopy && !canInPlace)) {
             card.addView(
@@ -382,7 +396,7 @@ class LauncherActivity : Activity() {
             )
             card.addView(
                 Ui.row(
-                    c, "Copy into the app", if (hasCopy) "Already copied: ${gb(Disc.copyFile(this)!!.length())}." else "Needs about 3.3 GB. Use it if the file is on a slow cloud or SD source.",
+                    c, "Pack into the app", if (hasCopy) "Already in the app: ${gb(Disc.stored(this)!!.length())}." else "A 2.5 GB copy without the disc's padding. You can then delete the original.",
                     leading = Ui.radio(c, copyChosen), selected = copyChosen,
                 ) { Disc.setMode(this, Disc.Mode.COPY); render() },
                 Ui.lpTop(c, 8),
@@ -392,7 +406,7 @@ class LauncherActivity : Activity() {
                 Ui.text(
                     c,
                     when (src) {
-                        is Source.Copied -> "Reading the copy in app storage (${gb(src.file.length())})."
+                        is Source.Copied -> "Reading the disc from app storage (${gb(src.file.length())})."
                         is Source.Dev -> "Using a disc image found on this device:\n${src.file.path}"
                         else -> ""
                     },
@@ -404,7 +418,7 @@ class LauncherActivity : Activity() {
         val needsCopy = picked != null && copyChosen && !hasCopy
         val row = Ui.hbox(c)
         row.addView(
-            Ui.button(c, if (needsCopy) "Copy into the app" else "Start", Ui.Kind.WARM) {
+            Ui.button(c, if (needsCopy) "Pack into the app" else "Start", Ui.Kind.WARM) {
                 if (needsCopy) startCopy() else startGame()
             }.apply { textSize = 17f; setPadding(0, Ui.dp(c, 13), 0, Ui.dp(c, 13)) },
             Ui.lp(0, -2, 1f),
@@ -414,6 +428,22 @@ class LauncherActivity : Activity() {
             LinearLayout.LayoutParams(-2, -2).apply { marginStart = Ui.dp(c, 10) },
         )
         card.addView(row, Ui.lpTop(c, 16))
+        // A plain ISO copy (an earlier version's, or pushed over USB) can be packed in its place.
+        if (!packed && Disc.copyFile(this)?.isFile == true) {
+            card.addView(Ui.button(c, "Pack the app's ISO copy (saves 0.5 GB)", Ui.Kind.GHOST) { startCopy() }, Ui.lpTop(c, 10))
+        }
+        Disc.original(this)?.let { d ->
+            card.addView(
+                Ui.button(c, "Delete the original ISO (frees ${gb(d.size)})", Ui.Kind.DANGER) { confirmDelete() },
+                Ui.lpTop(c, 10),
+            )
+        }
+        Disc.leftoverDevIso(this)?.let { f ->
+            card.addView(
+                Ui.text(c, "The old ISO at ${f.path} was put there from a computer, so the app cannot delete it.", 12.5f, Ui.MUTE),
+                Ui.lpTop(c, 10),
+            )
+        }
     }
 
     private fun showCredits() {
@@ -439,16 +469,19 @@ class LauncherActivity : Activity() {
 
     // --- Picking and checking ---------------------------------------------------------------
 
-    private fun pickDisc() {
+    private fun pickDisc(request: Int = REQ_DISC) {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             // Providers label .iso files inconsistently (application/x-iso9660-image,
             // application/octet-stream, ...): offer every file and check what is picked.
             type = "*/*"
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+            )
         }
         @Suppress("DEPRECATION")
-        startActivityForResult(i, REQ_DISC)
+        startActivityForResult(i, request)
     }
 
     private fun onDiscPicked(uri: Uri) {
@@ -473,13 +506,13 @@ class LauncherActivity : Activity() {
                     Disc.Picked(uri, name, size, check.seekable, verified = true,
                         mode = if (check.seekable && persisted) Disc.Mode.IN_PLACE else Disc.Mode.COPY),
                 )
-                message = if (!persisted) "The file picker did not allow keeping access, so the disc has to be copied into the app." to false else null
+                message = if (!persisted) "The file picker did not allow keeping access, so the disc has to be packed into the app." to false else null
                 state = State.VERIFIED
             }
             check.code == "not_seekable" -> {
                 // Only a copy can be checked; the copy is checked before it is used.
                 Disc.save(this, Disc.Picked(uri, name, size, seekable = false, verified = false, mode = Disc.Mode.COPY))
-                message = (check.message + "\nIt will be copied into the app's storage first.") to false
+                message = (check.message + "\nIt will be packed into the app's storage first.") to false
                 state = State.VERIFIED
             }
             else -> {
@@ -497,15 +530,20 @@ class LauncherActivity : Activity() {
     // --- Copying into app storage ---------------------------------------------------------
 
     private fun startCopy() {
-        val picked = Disc.load(this) ?: return
+        // What to pack: a plain copy already in the app, else the picked file, else a development copy.
+        val copy = Disc.copyFile(this)?.takeIf { it.isFile }
+        val picked = Disc.load(this)
+        val uri = copy?.let(Uri::fromFile) ?: picked?.uri
+            ?: DEV_ISOS.map(::File).firstOrNull { it.canRead() }?.let(Uri::fromFile)
+            ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             // Only for the progress notification; the copy runs either way.
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
         }
-        val size = if (picked.size > 0) picked.size else Disc.describe(this, picked.uri).second
-        val err = DiscCopier.start(this, picked.uri, size)
+        val size = copy?.length() ?: picked?.size?.takeIf { it > 0 } ?: Disc.describe(this, uri).second
+        val err = DiscCopier.start(this, uri, size)
         message = err?.let { it to false }
         state = if (err == null) State.COPYING else State.VERIFIED
         copyProgress = null
@@ -515,8 +553,7 @@ class LauncherActivity : Activity() {
     private fun onCopyState(s: DiscCopier.State) {
         when (s) {
             is DiscCopier.State.Running -> {
-                val frac = if (s.total > 0) (s.done * 1000 / s.total).toInt() else -1
-                copyProgress = frac to "%.2f of %.2f GB".format(s.done / 1e9, s.total / 1e9)
+                copyProgress = s.permille to "${s.permille / 10}%"
                 if (state != State.COPYING) state = State.COPYING
                 render()
             }
@@ -527,6 +564,66 @@ class LauncherActivity : Activity() {
             }
             DiscCopier.State.Idle -> {}
         }
+    }
+
+    // --- Deleting the original after packing -----------------------------------------------------
+
+    private fun confirmDelete() {
+        val d = Disc.original(this) ?: return
+        AlertDialog.Builder(this, R.style.Theme_Alert)
+            .setTitle("Delete the original ISO?")
+            .setMessage(
+                "${d.name} (${gb(d.size)}) is deleted for good. The game keeps playing from the pack.\n\n" +
+                    "Uninstalling the app deletes the pack too, so keep a copy of your disc somewhere else, such as a computer.",
+            )
+            .setPositiveButton("Delete") { _, _ -> deleteOriginal(d.uri) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun deleteOriginal(uri: Uri) {
+        val deleted = try {
+            Disc.delete(this, uri)
+        } catch (e: SecurityException) {
+            // Picked before the app kept write access: picking it again grants it.
+            AlertDialog.Builder(this, R.style.Theme_Alert)
+                .setTitle("Pick the ISO again")
+                .setMessage("The app may only read the file you picked. Pick the same ISO once more to let the app delete it.")
+                .setPositiveButton("Pick") { _, _ -> pickDisc(REQ_DELETE) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        if (deleted) {
+            Disc.forget(this)
+            message = "The original ISO was deleted." to true
+        } else {
+            message = "This location does not let apps delete files. Delete it with a file manager." to false
+        }
+        render()
+    }
+
+    /** The ISO picked again for deleting: only a verified disc image is removed, after asking. */
+    private fun onDeletePicked(uri: Uri) {
+        val (name, size) = Disc.describe(this, uri)
+        Disc.takeGrant(this, uri)
+        setBusy("Checking $name…")
+        Thread({
+            val check = Disc.check(this, uri)
+            ui.post {
+                state = State.VERIFIED
+                val old = Disc.load(this)
+                if (check.ok && old != null) {
+                    Disc.save(this, old.copy(uri = uri, name = name, size = size))
+                    message = null
+                    render()
+                    confirmDelete()
+                } else {
+                    message = "$name was not deleted: it is not your SSX 3 disc image." to false
+                    render()
+                }
+            }
+        }, "disc-check").start()
     }
 
     // --- Saves (from the panel's "Import saves…") ----------------------------------------------
@@ -547,6 +644,7 @@ class LauncherActivity : Activity() {
         val uri = data?.data
         when (requestCode) {
             REQ_DISC -> if (resultCode == RESULT_OK && uri != null) onDiscPicked(uri) else if (state == State.BUSY) { state = State.WELCOME; render() }
+            REQ_DELETE -> if (resultCode == RESULT_OK && uri != null) onDeletePicked(uri)
             REQ_IMPORT -> {
                 if (resultCode != RESULT_OK || uri == null) {
                     // Cancelled: back to the game.
@@ -596,6 +694,9 @@ class LauncherActivity : Activity() {
 
     companion object {
         const val ISO_NAME = "SSX 3 (USA).iso"
+        const val ACTION_PACK = "pack"
+        const val ACTION_DELETE_ORIGINAL = "delete_original"
+        const val PACK_NAME = "SSX 3 (USA).pak"
         /** Development copies (the headless runner's), read when readable. */
         val DEV_ISOS = listOf("/data/local/tmp/ssx3/$ISO_NAME", "/data/local/tmp/ssx3/ssx3.iso")
         const val EXTRA_PLAY = "play"
@@ -609,5 +710,6 @@ class LauncherActivity : Activity() {
         private const val REQ_DISC = 1
         private const val REQ_IMPORT = 3
         private const val REQ_NOTIFY = 4
+        private const val REQ_DELETE = 5
     }
 }

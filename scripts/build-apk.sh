@@ -1,29 +1,24 @@
 #!/bin/sh
-# Build SSX 3 Rustdroid for your own device, from your own SSX 3 (USA) disc.
-#
-#   scripts/build-apk.sh --iso "path/to/SSX 3 (USA).iso" [options]
+# Build the SSX 3 Rustdroid APK. No disc is needed: nothing from the game goes
+# into the build. Whoever installs the APK picks their own SSX 3 (USA) disc
+# image in the app.
 #
 # One command from a fresh clone to a signed release APK:
 #   1. checks the tools (Rust + Android targets, cargo-ndk, JDK, Android SDK
 #      and NDK, Python) and says how to get what is missing;
 #   2. fetches the ssx3 submodule (ssx3-decomp) if it is not there;
-#   3. translates the game from your disc into ssx3/generated/
-#      (ssx3/tools/setup.py; skipped when it is already done for this
-#      ssx3-decomp commit);
-#   4. applies patches/ to the submodule (scripts/apply-patches.sh);
-#   5. builds the native library (scripts/build-native.sh);
-#   6. builds the release APK, signed with your personal key (made on the
-#      first run in ~/.ssx3-rustdroid/; back it up), and checks it: 16 KB
-#      page alignment of the native library and of the APK, the signature;
-#   7. optionally installs it (--install) and copies the disc image to the
+#   3. applies patches/ to the submodule (scripts/apply-patches.sh);
+#   4. builds the native library (scripts/build-native.sh);
+#   5. builds the release APK, signed with your key (made on the first run in
+#      ~/.ssx3-rustdroid/; back it up), and checks it: 16 KB page alignment of
+#      the native library and of the APK, the signature, no game files inside;
+#   6. optionally installs it (--install) and copies your disc image to the
 #      device (--push-iso).
 #
-# The APK lands in dist/ (gitignored). It contains code translated from the
-# game: it is for your own devices only. Never share it.
+# The APK lands in dist/ (gitignored).
 #
 # Options:
-#   --iso PATH          the disc image (default: $SSX3_ISO). Needed for step 3
-#                       and --push-iso only.
+#   --iso PATH          your disc image, for --push-iso only (default: $SSX3_ISO).
 #   --abi ABI           arm64-v8a (default; phones and handhelds) and/or
 #                       x86_64 (the Android emulator). Repeatable.
 #   --install           install the APK with adb.
@@ -32,8 +27,9 @@
 #                       (instead of picking it in the app; needs --install or an
 #                       installed app).
 #   --debug             a debug build instead (debug key, keeps symbols).
-#   --setup             run ssx3/tools/setup.py even if generated/ looks current.
-#   --skip-setup        never run it.
+#   --personal-icon     use ~/.ssx3-rustdroid/icon.png as the launcher icon.
+#                       Off by default: do not share an APK with art in it that
+#                       you may not redistribute.
 #   --update-submodule  move ssx3/ to the commit this checkout records (takes
 #                       the patches out first, puts them back after).
 #   --check             only check the tools, then stop.
@@ -66,7 +62,7 @@ usage() {
 ISO=${SSX3_ISO:-}
 ABIS=""
 INSTALL=0 PUSH_ISO=0 SERIAL=${ANDROID_SERIAL:-} VARIANT=release
-SETUP=auto UPDATE_SUB=0 CHECK_ONLY=0
+UPDATE_SUB=0 CHECK_ONLY=0 PERSONAL_ICON=0
 while [ $# -gt 0 ]; do
     case "$1" in
     --iso) [ $# -ge 2 ] || usage 2; ISO=$2; shift ;;
@@ -78,8 +74,7 @@ while [ $# -gt 0 ]; do
     --serial=*) SERIAL=${1#--serial=} ;;
     --push-iso) PUSH_ISO=1 ;;
     --debug) VARIANT=debug ;;
-    --setup) SETUP=force ;;
-    --skip-setup) SETUP=skip ;;
+    --personal-icon) PERSONAL_ICON=1 ;;
     --update-submodule) UPDATE_SUB=1 ;;
     --check) CHECK_ONLY=1 ;;
     -h | --help) usage 0 ;;
@@ -248,69 +243,18 @@ if [ -n "$want" ] && [ "$want" != "$have_commit" ]; then
         have_commit=$want
     else
         warn "ssx3/ is at $have_commit but this checkout expects $want."
-        note "Run again with --update-submodule to move it (then the game is translated again)."
+        note "Run again with --update-submodule to move it."
     fi
 fi
 note "at $have_commit"
 
-# --- 3. Translate the game from the disc --------------------------------------
-# State of ssx3/generated: ready (from a disc), or missing / stubs / skeleton
-# (no game code: the CI shapes) / partial.
-gen_state=$(cd "$ROOT/ssx3" && "$PY" -c '
-import os
-lib = "generated/ee/game/src/lib.rs"
-vu = "generated/vu/mod.rs"
-if not os.path.isfile(lib):
-    print("missing")
-else:
-    s = open(lib, encoding="utf-8", errors="replace").read()
-    if "Skeleton of the generated EE code" in s:
-        print("skeleton")
-    elif "FnEntry; 0]" in s:
-        print("stubs")
-    elif not os.path.isfile(vu) or open(vu, encoding="utf-8", errors="replace").read().startswith("//! Placeholder"):
-        print("partial")
-    else:
-        print("ready")
-' | tr -d '\r')
-STAMP=$ROOT/.ssx3-setup-commit
-stamp=$(cat "$STAMP" 2>/dev/null || true)
-run_setup=0
-case "$SETUP" in
-force) run_setup=1 ;;
-skip) [ "$gen_state" = ready ] || warn "ssx3/generated is '$gen_state', not a translated game: the build will fail." ;;
-auto)
-    if [ "$gen_state" != ready ]; then
-        run_setup=1
-    elif [ -z "$stamp" ]; then
-        # Translated before this script tracked it: trust it, once.
-        note "generated/ is there (made before this script recorded its commit); keeping it."
-        note "Use --setup to translate the game again."
-        echo "$have_commit" >"$STAMP"
-    elif [ "$stamp" != "$have_commit" ]; then
-        note "generated/ was made for ssx3-decomp $stamp; the submodule is now at $have_commit."
-        run_setup=1
-    fi
-    ;;
-esac
-if [ $run_setup = 1 ]; then
-    say "Translating the game from your disc (ssx3/tools/setup.py, a few minutes)"
-    [ -n "$ISO" ] || die "no disc image: pass --iso PATH (or set SSX3_ISO)." \
-        "It must be SSX 3 (USA), SLUS-20772, from a disc you own."
-    [ -f "$ISO" ] || die "disc image not found: $ISO"
-    (cd "$ROOT/ssx3" && "$PY" tools/setup.py --iso "$(npath "$ISO")")
-    echo "$have_commit" >"$STAMP"
-else
-    note "generated/ is current ($gen_state, ssx3-decomp $have_commit)"
-fi
-
-# --- 4 and 5. Patches and the native library -----------------------------------
+# --- 3 and 4. Patches and the native library -----------------------------------
 say "Building the native library ($ABIS) into $CARGO_TARGET_DIR"
-note "The first build compiles about 55 MB of generated Rust: 5-20 minutes."
+note "The first build takes several minutes."
 # shellcheck disable=SC2086
 "$ROOT/scripts/build-native.sh" $ABIS
 
-# --- 6. The APK ---------------------------------------------------------------
+# --- 5. The APK ---------------------------------------------------------------
 PROPS=$KEYDIR/signing.properties
 KEYSTORE=$KEYDIR/release.keystore
 if [ $VARIANT = release ] && [ ! -f "$PROPS" ]; then
@@ -323,7 +267,7 @@ if [ $VARIANT = release ] && [ ! -f "$PROPS" ]; then
     [ ${#pass} -eq 32 ] || die "could not make a random password"
     SSX3_KS_PASS=$pass "$KEYTOOL" -genkeypair -keystore "$(npath "$KEYSTORE")" -storetype PKCS12 \
         -alias ssx3-rustdroid -keyalg RSA -keysize 4096 -validity 36500 \
-        -dname "CN=SSX 3 Rustdroid personal build" \
+        -dname "CN=SSX 3 Rustdroid build" \
         -storepass:env SSX3_KS_PASS -keypass:env SSX3_KS_PASS >/dev/null 2>&1 ||
         die "keytool could not create $KEYSTORE"
     umask 077
@@ -356,7 +300,7 @@ fi
 # without it the app keeps its generic icon.
 PERSONAL_RES=$ROOT/android/app/personal-res
 rm -rf "$PERSONAL_RES"
-if [ -f "$KEYDIR/icon.png" ]; then
+if [ $PERSONAL_ICON = 1 ] && [ -f "$KEYDIR/icon.png" ]; then
     if have ffmpeg; then
         say "Using your icon ($KEYDIR/icon.png)"
         mkdir -p "$PERSONAL_RES/drawable-nodpi" "$PERSONAL_RES/mipmap-anydpi-v26"
@@ -389,6 +333,13 @@ version=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["elemen
 [ -n "$version" ] || version=unknown
 
 say "Checking the APK"
+"$PY" -c '
+import re, sys, zipfile
+bad = [n for n in zipfile.ZipFile(sys.argv[1]).namelist()
+       if re.search(r"\.(iso|bin|big|irx|elf|ps2)$|SLUS_207|SYSTEM\.CNF", n, re.I)]
+sys.exit("game files in the APK: %s" % bad if bad else 0)
+' "$(npath "$APK")" || die "the APK holds files from the disc"
+note "ok  no disc files in the APK"
 BT=$SDK/build-tools/$BUILD_TOOLS
 # Every native library: ELF LOAD segments aligned to 16 KB (Android 15+ devices
 # with 16 KB pages refuse anything less).
@@ -437,10 +388,10 @@ if [ $VARIANT = release ]; then
 fi
 size=$(wc -c <"$out.apk" | tr -d ' ')
 say "Done: $out.apk ($((size / 1048576)) MB, version $version)"
-note "For your own devices only: it contains code translated from the game. Never share it."
+note "It holds no game data: each player picks their own disc image in the app."
 [ $VARIANT = release ] && note "Unstripped libraries (for ndk-stack): $out-symbols/"
 
-# --- 7. Install --------------------------------------------------------------
+# --- 6. Install --------------------------------------------------------------
 if [ $INSTALL = 1 ]; then
     say "Installing on ${SERIAL:-the connected device}"
     if res=$(adb_ install -r "$(npath "$out.apk")" 2>&1); then

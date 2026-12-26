@@ -1,11 +1,20 @@
-diff --git a/crates/ssx3-game/src/tick.rs b/crates/ssx3-game/src/tick.rs
-index 5f3c5da..3cebf92 100644
---- a/crates/ssx3-game/src/tick.rs
-+++ b/crates/ssx3-game/src/tick.rs
-@@ -254,6 +254,38 @@ pub const PER_TICK: &[(u32, u32, PerTick)] = &[
-     // RollerModifier_Update (0x35e850): a rolling object's damping decays
-     // *0.8333 per tick.
-     (0x004a_0714, 0x3f55_5555, PerTick::Decay),
+diff --git a/crates/ssx3-game-base/src/tick.rs b/crates/ssx3-game-base/src/tick.rs
+index 8ea53260..da06c672 100644
+--- a/crates/ssx3-game-base/src/tick.rs
++++ b/crates/ssx3-game-base/src/tick.rs
+@@ -134,6 +134,43 @@ pub enum PerTick {
+ /// executable), so the rewrite changes that site only; hand-written ports
+ /// load them from memory as well. Nothing is written at 60.
+ pub const PER_TICK: &[(u32, u32, PerTick)] = &[
++    // ssx3-rustdroid patch 0051 (docs/m8-120fps.md).
++    // cDynamicSprayFX_UpdateEmitter8 (0x2e1f70): the spray's level fades in
++    // by 0.01 per tick (it fades out by the 1/60 step, which already follows
++    // the rate).
++    (0x0049_f68c, 0x3c23_d70b, PerTick::Step),
++    // ChaseCameraAlgorithm_ApplyAirSwing (0x164878), once per camera update
++    // while airborne: the swing axis (+0x120) keeps 0.8 and takes 0.2 of the
++    // new one per tick.
++    (0x0049_c7d8, 0x3f4c_cccd, PerTick::Affine(0x0049_c7dc)),
 +    // ssx3-rustdroid patch 0050: more slewed-parameter rates, consumed once
 +    // per update by Rider_UpdateSlewedParams like the ones above (the rider
 +    // +0x1f0 `{value, rate, target}` triples; each entry is loaded at one
@@ -34,10 +43,14 @@ index 5f3c5da..3cebf92 100644
 +    // RiderSpinSub_HandleInput (0x133308): the spin/flip pose rates (+0x290,
 +    // +0x29c), 1/6 per tick.
 +    (0x0049_bca8, 0x3e2a_aaab, PerTick::Step),
-+    // RiderGroundState_Exit (0x13f410): leaving the ground, the +0x20c and
-+    // +0x2c0 rates (0.05) and the +0x2cc rate (5/3).
-+    (0x0049_c148, 0x3d4c_ccce, PerTick::Step),
-+    (0x0049_c14c, 0x3fd5_5556, PerTick::Step),
+     // RiderGroundState_Update (0x13d818): low-speed lean braking keeps
+     // 0.9 of the rider-relative velocity per update on flat ground.
+     (0x0049_c0a8, 0x3f66_6666, PerTick::Decay),
+@@ -306,6 +343,7 @@ pub const AFFINE_B: &[(u32, u32)] = &[
+     (0x0049_b894, 0x4194_25ed),
+     (0x0049_c57c, 0x3cf5_c280),
+     (0x0049_d2f4, 0x3d23_d710),
++    (0x0049_c7dc, 0x3e4c_cccd),
  ];
  
- /// The value of [`PER_TICK`] entries at `hz`: (entry, bits) pairs, the
+ /// Rewrite the [`PER_TICK`] constants for `hz` (each only if it still holds

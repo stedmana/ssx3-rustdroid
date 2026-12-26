@@ -50,8 +50,8 @@ file. The in-game menu offers these:
 | `SSX3_PAD2` | Second player | unset = off, `1` | Pad 2 (a second controller). |
 | `SSX3_RESOLUTION` | Render resolution | unset = 100, `50`, `60`, `75`, `150`, `200` | Percent of the surface's width and height, so `75` is 56% of the pixels and `50` is 25% (engine clamps 25..200). |
 | `SSX3_UPSCALE` | Upscaling | unset = off, `spatial`, `gsr2` (experimental temporal: jitter, camera motion vectors, Snapdragon GSR2), `mv-debug` (debug: the camera motion vectors as a picture) | With `SSX3_RESOLUTION` below 100: the 3D image is drawn at the render size, a bicubic pass makes the screen-size image just before the HUD, and the HUD, menus and the display copy are drawn on it at the screen size (sharp text at any render size). Costs about 1.5 ms of GPU time at 1080p on the Thor. Patch 0070, [m9-optimisation.md](m9-optimisation.md). `SSX3_GFX_GPUTIME=1` (2: grouped) logs per-pass GPU timing (patch 0060). |
-| `SSX3_ASPECT` | Aspect ratio | unset = fill (widescreen), `16:9`, `4:3` | |
-| `SSX3_HUD` | HUD layout | unset = `wide`, `4:3` | On a screen wider than 4:3: `wide` puts the race HUD's elements at the screen's edges and lets menu backgrounds, fades and tints fill the screen (menus stay centred, nothing is stretched); `4:3` keeps the HUD and menus in a centred 4:3 box, as before. Renderer only (patch 0040, [m8-widescreen.md](m8-widescreen.md)). |
+| `SSX3_MENU_ASPECT` | Menu aspect | unset = fill (crop), `dynamic`, `4:3` | How the 4:3 menus fill a wide screen. |
+| `SSX3_HUD_EDGE` | HUD aspect | unset = screen edges, `16:9`, `0` = 4:3 | Where the race HUD's side elements sit. |
 | `SSX3_FOV` | Field of view | unset = 1.0, `0.9`..`1.5` | |
 | `SSX3_ANISO` | Anisotropic filtering | unset = 16, `1`, `2`, `4`, `8` | Only affects texture-pack replacements (mipmapped). |
 | `SSX3_AA` | Anti-aliasing | unset = off, `fxaa` | Modern graphics: off by default on mobile. |

@@ -166,6 +166,21 @@ pub fn install(image: SharedImage) {
     }));
 }
 
+/// Make the engine read the disc from the pack at `path` (before
+/// `Engine::boot`; once per process). False when there is no usable pack.
+#[cfg(target_os = "android")]
+pub fn install_pack(path: &std::path::Path) -> bool {
+    use ssx3_engine::ssx3_core::{iso, pack::Pack};
+    if Pack::open_at(path, 0).is_err() {
+        return false;
+    }
+    let path = path.to_path_buf();
+    iso::set_opener(Box::new(move || {
+        Ok(Box::new(Pack::open_at(&path, 0)?) as Box<dyn iso::Source>)
+    }));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

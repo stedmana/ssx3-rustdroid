@@ -31,7 +31,7 @@ class CopyService : Service() {
             DiscCopier.cancel()
             return START_NOT_STICKY
         }
-        val n = notification(0, 0)
+        val n = notification(0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -49,10 +49,10 @@ class CopyService : Service() {
     private fun update(s: DiscCopier.State) {
         when (s) {
             is DiscCopier.State.Running -> {
-                val pct = if (s.total > 0) (s.done * 100 / s.total).toInt() else 0
+                val pct = s.permille / 10
                 if (pct != lastPercent) {
                     lastPercent = pct
-                    getSystemService(NotificationManager::class.java)?.notify(ID, notification(s.done, s.total))
+                    getSystemService(NotificationManager::class.java)?.notify(ID, notification(pct))
                 }
             }
             else -> {
@@ -62,7 +62,7 @@ class CopyService : Service() {
         }
     }
 
-    private fun notification(done: Long, total: Long): Notification {
+    private fun notification(pct: Int): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm?.getNotificationChannel(CHANNEL) == null) {
             nm?.createNotificationChannel(
@@ -75,12 +75,11 @@ class CopyService : Service() {
         val cancel = PendingIntent.getService(
             this, 1, Intent(this, CopyService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE,
         )
-        val pct = if (total > 0) (done * 100 / total).toInt() else 0
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(getString(R.string.copy_title))
-            .setContentText("%.2f / %.2f GB".format(done / 1e9, total / 1e9))
-            .setProgress(100, pct, total <= 0)
+            .setContentText("$pct%")
+            .setProgress(100, pct, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)

@@ -6,7 +6,8 @@
 //! `wgpu::Surface` from the `ANativeWindow` on the same instance and draws
 //! the image with a fullscreen triangle (the ssx3-web blit), centred at its
 //! own aspect: the engine renders at the surface's size, so it fills the
-//! screen unless an aspect box (`SSX3_ASPECT`) is set.
+//! screen. The 4:3 menus are cropped as `Engine::menu_present` asks
+//! (`SSX3_MENU_ASPECT`).
 //!
 //! A surface lives as long as its window [`Lease`]; the engine thread drops
 //! the presenter (surface first, then the window reference, then the lease)
@@ -33,8 +34,19 @@ use crate::window::Lease;
 pub(crate) const BLIT: &str = r#"
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
+// The part of the image shown: origin and size in 0..1 (the engine's
+// `menu_present` crop; the whole image otherwise).
+@group(0) @binding(2) var<uniform> crop: vec4<f32>;
 struct VsOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VsOut {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: VsOut;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = crop.xy + vec2<f32>(p.x, 1.0 - p.y) * crop.zw;
+    return o;
+}
+// The whole image (the frame generation's input: no crop bound).
+@vertex fn vs_whole(@builtin(vertex_index) i: u32) -> VsOut {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
     var o: VsOut;
     o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
@@ -93,6 +105,11 @@ pub struct Presenter {
     /// The pixel image's texture (made at its size).
     pixels: Option<(wgpu::Texture, wgpu::TextureView, u32, u32)>,
     painter: Painter,
+    /// The shader's `crop` and the shape it is shown at, for the next game
+    /// frames ([`Presenter::set_view`]).
+    crop: Option<[f32; 4]>,
+    aspect: f32,
+    crop_buffer: wgpu::Buffer,
     /// Draws images that hold encoded sRGB values in a UNORM texture (the
     /// generated frames).
     pipeline_encoded: wgpu::RenderPipeline,
@@ -187,7 +204,7 @@ impl Presenter {
             .get_downlevel_capabilities()
             .flags
             .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
-        let srgb = caps.formats.iter().copied().find(|f| f.is_srgb());
+        let srgb = caps.formats.iter().copied().find(|f| f.has_srgb_suffix());
         let format = srgb
             .filter(|_| !views)
             .or_else(|| {
@@ -204,7 +221,7 @@ impl Presenter {
         } else {
             format
         };
-        let encode = !view_format.is_srgb();
+        let encode = !view_format.has_srgb_suffix();
         let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             wgpu::CompositeAlphaMode::Opaque
         } else {
@@ -285,7 +302,16 @@ impl Presenter {
             ..Default::default()
         });
         let painter = Painter::new(&device, view_format, encode);
+        let crop_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("android-blit-crop"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Ok(Self {
+            crop: None,
+            aspect: 0.0,
+            crop_buffer,
             pipeline_encoded,
             ctx,
             fg: Fg::Off,
@@ -303,6 +329,14 @@ impl Presenter {
             pipeline,
             sampler,
         })
+    }
+
+    /// How the game's image is shown, as `Engine::menu_present` gives it:
+    /// the region `crop` (all of it: `None`) at `aspect` (0: the region's
+    /// own shape when the whole image is shown, the surface's when cropped).
+    pub fn set_view(&mut self, crop: Option<[f32; 4]>, aspect: f32) {
+        self.crop = crop;
+        self.aspect = aspect;
     }
 
     /// Turn frame generation on for the game's frames ([`Presenter::present_game`]).
@@ -359,6 +393,7 @@ impl Presenter {
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             let view = texture.create_view(&Default::default());
             self.pixels = Some((texture, view, w, h));
@@ -410,7 +445,8 @@ impl Presenter {
         if let (Some(img), true) = (image, !matches!(self.fg, Fg::Off)) {
             // The model is downloaded in the background when frame generation
             // is first turned on: the game goes on without until it is there.
-            let waiting = matches!(&self.fg, Fg::Pending(c) if !crate::framegen::model_ready(&c.model_dir));
+            let waiting =
+                matches!(&self.fg, Fg::Pending(c) if !crate::framegen::model_ready(&c.model_dir));
             if waiting {
                 if self.fg_waited % 300 == 0 {
                     log::info!("frame generation: waiting for the MAKO-FG model to download");
@@ -480,6 +516,17 @@ impl Presenter {
             format: Some(self.view_format),
             ..Default::default()
         });
+        // Pixel images (the map, the pad) are always shown whole.
+        let (crop, aspect) = match source {
+            Source::Pixels => (None, 0.0),
+            _ => (self.crop, self.aspect),
+        };
+        let crop_words: Vec<u8> = crop
+            .unwrap_or([0.0, 0.0, 1.0, 1.0])
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        self.queue.write_buffer(&self.crop_buffer, 0, &crop_words);
         let bind_group = image.map(|(view, _, _)| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("android-blit"),
@@ -500,6 +547,10 @@ impl Presenter {
                         } else {
                             &self.sampler
                         }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.crop_buffer.as_entire_binding(),
                     },
                 ],
             })
@@ -526,11 +577,12 @@ impl Presenter {
                 multiview_mask: None,
             });
             if let (Some((_, iw, ih)), Some(bg)) = (image, bind_group.as_ref()) {
-                let (x, y, w, h) = crate::fit::centred(
-                    self.config.width,
-                    self.config.height,
-                    *iw as f32 / (*ih).max(1) as f32,
-                );
+                let shape = match crop {
+                    _ if aspect > 0.0 => aspect,
+                    None => *iw as f32 / (*ih).max(1) as f32,
+                    Some(_) => sw as f32 / sh.max(1) as f32,
+                };
+                let (x, y, w, h) = crate::fit::centred(sw, sh, shape);
                 pass.set_viewport(x, y, w, h, 0.0, 1.0);
                 pass.set_pipeline(if source == Source::Encoded {
                     &self.pipeline_encoded

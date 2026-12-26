@@ -50,4 +50,17 @@ object NativeBridge {
      * call it off the UI thread.
      */
     @JvmStatic external fun validateDisc(fd: Int): String
+
+    /**
+     * Pack the disc image behind [fd] (borrowed) into the file [out]: the
+     * image without its padding, checked after writing. Empty on success, else
+     * why it failed. Takes a minute or more: call it off the UI thread.
+     */
+    @JvmStatic external fun packDisc(fd: Int, out: String): String
+
+    /** The running [packDisc]'s progress, 0 to 1000. */
+    @JvmStatic external fun packProgress(): Int
+
+    /** Stop the running [packDisc] (set false before starting one). */
+    @JvmStatic external fun setPackCancel(cancel: Boolean)
 }

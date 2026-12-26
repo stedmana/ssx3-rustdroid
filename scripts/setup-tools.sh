@@ -211,7 +211,7 @@ plan() { nothing=0; printf '    will install: %s\n' "$*" >&2; }
 [ -z "$SDK_PACKAGES" ] || plan "Android SDK packages:$SDK_PACKAGES (about 2 GB, mostly the NDK)"
 if [ $nothing = 1 ]; then
     say "Everything is installed."
-    note "Next: scripts/build-apk.sh --iso \"/path/to/SSX 3 (USA).iso\""
+    note "Next: scripts/build-apk.sh"
     exit 0
 fi
 if [ $DRY = 1 ]; then

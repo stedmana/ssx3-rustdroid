@@ -583,6 +583,8 @@ mod android {
                 flags,
                 wgpu::MemoryBudgetThresholds::default(),
                 false,
+                wgpu::VulkanSwapchainKind::Native,
+                None,
                 None,
             )
         }

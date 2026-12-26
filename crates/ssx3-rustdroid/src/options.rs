@@ -23,29 +23,13 @@
 //!
 //! Engine keys the settings screen offers go to the engine unchanged (the
 //! engine reads the same file through [`Settings`]); the front end parses
-//! none of them except where it needs them itself. One that changes what
-//! the front end draws over the game: [`HUD`].
+//! none of them except where it needs them itself.
 
 use std::time::Duration;
 
 use crate::fps::Position as FpsPosition;
 use crate::map::{Style as MapStyle, View as MapView};
 use crate::settings::Settings;
-
-/// `SSX3_HUD` (`wide` by default, `4:3`): how the engine places the HUD and
-/// menus on a screen wider than 4:3 (patch 0040, `docs/m8-widescreen.md`).
-/// With `wide` the race HUD reaches the screen's corners, so overlays of
-/// the front end's own (touch pad, FPS) should not assume the corners
-/// outside a centred 4:3 box are free.
-pub const HUD: &str = "SSX3_HUD";
-
-/// The HUD layout `SSX3_HUD` asks for: true for `wide` (the default).
-pub fn hud_wide(s: &Settings) -> bool {
-    !matches!(
-        s.get(HUD).as_deref().map(str::trim),
-        Some("4:3" | "43" | "box")
-    )
-}
 
 /// When the on-screen pad shows over the game.
 /// What a second screen shows (`RUSTDROID_COMPANION`).
@@ -309,14 +293,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hud_layout() {
-        assert!(hud_wide(&Settings::default()));
-        assert!(hud_wide(&Settings::from_text("SSX3_HUD=wide")));
-        assert!(hud_wide(&Settings::from_text("SSX3_HUD=")));
-        assert!(!hud_wide(&Settings::from_text("SSX3_HUD=4:3")));
-    }
-
-    #[test]
     fn defaults_and_values() {
         assert_eq!(
             Options::from_settings(&Settings::default()),
@@ -371,9 +347,8 @@ RUSTDROID_MAP_FPS=100",
             ("off", CompanionShows::Blank),
             ("map", CompanionShows::Auto),
         ] {
-            let o = Options::from_settings(&Settings::from_text(&format!(
-                "RUSTDROID_COMPANION={v}"
-            )));
+            let o =
+                Options::from_settings(&Settings::from_text(&format!("RUSTDROID_COMPANION={v}")));
             assert_eq!(o.companion, want);
         }
         assert_eq!(

@@ -43,7 +43,7 @@ object SettingsSchema {
                     "Experimental. MAKO-FG makes a frame between each two game frames: the game runs at 60 and the screen shows 120 (needs a 120 Hz screen; otherwise it stays off). " +
                         "It costs GPU time, so the game's own frame rate can drop where the GPU was already busy. " +
                         "The model (about 100 KB, MAKO FG by Eugenio Segala, CC BY-NC 4.0: non-commercial use only) is downloaded when you turn this on.",
-                    listOf("" to "Off", "mako" to "MAKO-FG ×2 (experimental)"),
+                    listOf("" to "Off", "mako" to "MAKO-FG Ã—2 (experimental)"),
                 ),
                 Choice(
                     "RUSTDROID_FRAMEGEN_FLOW", "Frame generation: motion search",
@@ -61,14 +61,14 @@ object SettingsSchema {
                     listOf("" to "Off", "spatial" to "Sharper filter", "gsr2" to "Temporal (experimental)"),
                 ),
                 Choice(
-                    "SSX3_ASPECT", "Aspect ratio",
-                    "Fill widens the 3D view to the screen. 16:9 and 4:3 keep that shape with bars.",
-                    listOf("" to "Fill", "16:9" to "16:9", "4:3" to "4:3"),
+                    "SSX3_MENU_ASPECT", "Menu aspect",
+                    "How the 4:3 menus fill a wide screen: cropped to fill it, laid out across it, or whole with bars.",
+                    listOf("" to "Fill", "dynamic" to "Dynamic", "4:3" to "4:3"),
                 ),
                 Choice(
-                    "SSX3_HUD", "HUD layout",
-                    "Widescreen puts the race HUD at the screen's edges and fills menu backgrounds. 4:3 keeps them in a centred box.",
-                    listOf("" to "Widescreen", "4:3" to "4:3"),
+                    "SSX3_HUD_EDGE", "HUD aspect",
+                    "Where the race HUD's side elements sit on a screen wider than 4:3.",
+                    listOf("" to "Fill", "16:9" to "16:9", "0" to "4:3"),
                 ),
                 Choice(
                     "SSX3_FOV", "Field of view", "Relative to the game's.",

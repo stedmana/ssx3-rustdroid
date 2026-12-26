@@ -3,7 +3,7 @@
 **SSX 3, running natively on Android.** An Android front end for
 [ssx3-decomp](https://github.com/andersfischernielsen/ssx3-decomp), the native
 Rust port of SSX 3 (PlayStation 2). No emulator: the game's code was
-statically recompiled to Rust and runs as a library (`ssx3-engine`), with a
+hand-ported to Rust and runs as a library (`ssx3-engine`), with a
 native renderer and native sound. This repository adds the Android shell
 around it: a Rust `NativeActivity` library and a small Kotlin front end (setup screen and in-game menu).
 
@@ -20,18 +20,21 @@ around it: a Rust `NativeActivity` library and a small Kotlin front end (setup s
 - **Optional GPU drivers**: on Adreno, Mesa Turnip can replace the phone's
   Vulkan driver; driver packages are downloaded only when you ask for them.
 - **Disc import**: pick your disc image in the app; it is checked (SSX 3 USA,
-  `SLUS-20772`) and played in place or copied into app storage.
+  `SLUS-20772`) and played in place or packed into app storage.
 - Saves on the PS2 memory card, with export and import; an in-game menu with all settings;
   60 or 120 Hz game rate with display-rate matching.
 
 > **Legal.** SSX 3 is © Electronic Arts; "SSX" is an EA trademark. This project
-> is not affiliated with or endorsed by EA. **This repository contains no game
-> data and no game code**, and its CI enforces that. You need your own copy of
-> SSX 3 (USA). Everything made from your disc is for your own use only:
-> the translated code in `ssx3/generated/`, the native library, and **every
-> APK you build (it contains code translated from the game). Never share,
-> upload or publish an APK of this app, or the generated code.** The same
-> rules as ssx3-decomp apply ([its README](https://github.com/andersfischernielsen/ssx3-decomp#readme)).
+> is not affiliated with or endorsed by EA. The repository and the APK contain
+> **no game data**: you need your own copy of SSX 3 (USA), and you pick its
+> disc image in the app. The game code is a hand-written Rust decompilation
+> ([ssx3-decomp](https://github.com/andersfischernielsen/ssx3-decomp), MIT).
+> Do not share disc images or anything extracted from one.
+
+## Download
+
+Get the APK from the [latest release](https://github.com/stedmana/ssx3-rustdroid/releases/latest),
+open it on your device and allow the install. Then see [First run](#first-run).
 
 ## Requirements
 
@@ -39,16 +42,13 @@ around it: a Rust `NativeActivity` library and a small Kotlin front end (setup s
 - Android 10 or newer (API 29), 64-bit ARM (`arm64-v8a`).
 - Vulkan 1.1. In practice a recent Snapdragon, Dimensity, Exynos or Tensor.
 - About 600 MB of free RAM while playing. The disc image is about 3 GB; it can
-  stay where it is (for example in Downloads) or be copied into the app.
+  stay where it is (for example in Downloads) or be packed into the app (a 2.5 GB copy without the disc's padding, after which the original can be deleted).
 - Tested on the **AYN Thor** (Snapdragon 8 Gen 2, Adreno 740, Android 13) and
   on the **Android emulator** (x86_64, API 35, Vulkan through gfxstream).
   Other devices should work but are untested; reports are welcome.
 
-**To build** (once per update, on a PC)
-- Your **SSX 3 (USA)** disc image (`SLUS-20772`, Redump "SSX 3 (USA)", about
-  3 GB), made from a disc you own. Other regions are not supported.
-- Windows 10/11, Linux or macOS, about 25 GB of free disk (the generated game
-  code and one Android build), 16 GB of RAM recommended.
+**To build** (on a PC; players do not need this)
+- Windows 10/11, Linux or macOS, about 20 GB of free disk. No disc image.
 - The toolchains below. The build script checks every one of them and says
   what to install.
 
@@ -56,19 +56,18 @@ around it: a Rust `NativeActivity` library and a small Kotlin front end (setup s
 
 ### Quick start
 
-You need your own disc image of **SSX 3 (USA)** and a PC (Windows, Linux or
-macOS) with about 25 GB of free disk. Two commands:
+Two commands on a PC:
 
 ```sh
 git clone --recurse-submodules https://github.com/stedmana/ssx3-rustdroid
 cd ssx3-rustdroid
 
-scripts/setup-tools.sh                                  # once: installs what is missing
-scripts/build-apk.sh --iso "/path/to/SSX 3 (USA).iso" --install
+scripts/setup-tools.sh            # once: installs what is missing
+scripts/build-apk.sh --install
 ```
 
 - **Windows**: use PowerShell and `.\scripts\setup-tools.ps1`, then
-  `.\scripts\build-apk.ps1 --iso "D:\Games\SSX 3 (USA).iso" --install`.
+  `.\scripts\build-apk.ps1 --install`.
   (Git for Windows is the only thing to have first; the script offers to
   install it.)
 - **Linux / macOS**: the same two commands in a terminal. macOS needs Apple's
@@ -81,13 +80,9 @@ scripts/build-apk.sh --iso "/path/to/SSX 3 (USA).iso" --install
   Installing the Android SDK accepts Google's
   [licence](https://developer.android.com/studio/terms); it asks, and `--yes`
   means yes.
-- **`build-apk.sh`** translates the game from your disc, builds the app and
-  signs it with your own key. The first build takes 10-30 minutes; later ones
-  only redo what changed. No accounts or API keys are involved.
+- **`build-apk.sh`** builds the app and signs it with your own key.
 - `--install` installs the APK over adb (USB debugging on, device connected).
   Without it, copy `dist/ssx3-rustdroid-*.apk` to the device and open it.
-
-The APK is for your own devices only: see the note at the top.
 
 ### 1. Install the tools (by hand)
 
@@ -120,24 +115,21 @@ example `export CARGO_TARGET_DIR=/a/disk/with/space`.
 ```sh
 git clone --recurse-submodules https://github.com/stedmana/ssx3-rustdroid
 cd ssx3-rustdroid
-scripts/build-apk.sh --iso "/path/to/SSX 3 (USA).iso"
+scripts/build-apk.sh
 ```
 
 On Windows, run that in Git Bash, or from PowerShell:
-`.\scripts\build-apk.ps1 --iso "D:\Games\SSX 3 (USA).iso"`.
+`.\scripts\build-apk.ps1`.
 
 [`scripts/build-apk.sh`](scripts/build-apk.sh) does everything, and running it
 again only redoes what changed:
 
 1. checks the tools (`--check` stops after that);
 2. fetches the `ssx3` submodule (ssx3-decomp) if needed;
-3. translates the game from your disc into `ssx3/generated/` with
-   `ssx3/tools/setup.py` (it verifies the executable's SHA-256; a few
-   minutes; skipped when already done for the current ssx3-decomp commit);
-4. applies this repository's engine patches ([`patches/`](patches/README.md));
-5. builds the native library (5 minutes on a fast desktop, 20+ on a laptop);
-6. builds a **release APK signed with your own key** and checks it (16 KB page
-   alignment of the native library and the APK, the signature).
+3. applies this repository's engine patches ([`patches/`](patches/README.md));
+4. builds the native library;
+5. builds a **release APK signed with your own key** and checks it (16 KB page
+   alignment, the signature, no disc files inside).
 
 The APK lands in `dist/ssx3-rustdroid-<version>-arm64-v8a.apk`. Options:
 `--install` (installs it over adb, `--serial S` picks the device), `--push-iso`
@@ -152,7 +144,7 @@ build, `--debug` or Android Studio's, is signed with a different key: switching
 between debug and release also needs an uninstall.)
 
 **Your own icon.** Put a square picture at `~/.ssx3-rustdroid/icon.png` (any size;
-needs `ffmpeg` on the PATH) and the build uses it as the launcher icon. It is not
+needs `ffmpeg` on the PATH) and build with `--personal-icon`. It is not
 in the repository, so art from the game stays out of it; without the file the
 app keeps its generic icon.
 
@@ -164,8 +156,7 @@ scripts/build-apk.sh --update-submodule --install
 ```
 
 `--update-submodule` moves `ssx3/` to the commit this checkout expects
-(taking the patches out first); the script then translates the game again,
-since the recompiler may have changed (it needs `--iso` or `SSX3_ISO` for that).
+(taking the patches out first).
 
 ## First run
 
@@ -316,7 +307,7 @@ records are in [docs/](docs/PLAN.md).
 
 | Path | What |
 | --- | --- |
-| `ssx3/` | ssx3-decomp as a git submodule (the game as a library, plus `generated/` from your disc) |
+| `ssx3/` | ssx3-decomp as a git submodule (the game as a library) |
 | `crates/ssx3-rustdroid/` | the app's native library (`libssx3_rustdroid.so`): `android_main`, the engine thread, the Vulkan presenter, input and touch controls, the race map, AAudio, the disc check and reader, custom Vulkan drivers, settings |
 | `crates/ssx3-racemap/` | the race map's data: riders and the course's paths, read from the game's memory |
 | `crates/ssx3-headless-android/` | a headless runner for adb (scripted race, RAM dump), used to check the port against the desktop |
@@ -342,7 +333,7 @@ other people's work, and a very large thank-you goes to them.
 [**ssx3-decomp**](https://github.com/andersfischernielsen/ssx3-decomp) by
 **[Anders Fischer-Nielsen](https://github.com/andersfischernielsen)** is the
 reason any of this exists. It turns SSX 3 into a native Rust library: the
-statically recompiled game, the renderer, the sound, and a front-end API
+hand-ported game, the renderer, the sound, and a front-end API
 clean enough that a port like this one is a few thousand lines instead of a
 lifetime. It is hundreds of commits of patient reverse engineering, done in
 the open and documented as it goes. If you enjoy playing this, go and star

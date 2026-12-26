@@ -886,10 +886,15 @@ mod tests {
             style: Some(MapStyle::Pixel),
         };
         assert_eq!(Prefs::parse(&p.text()), p);
-        assert_eq!(Prefs::parse("screen=wat
+        assert_eq!(
+            Prefs::parse(
+                "screen=wat
 view=
 style=x
-nonsense"), Prefs::default());
+nonsense"
+            ),
+            Prefs::default()
+        );
         assert_eq!(Prefs::parse("screen=map").pad, Some(false));
     }
 
@@ -900,18 +905,32 @@ nonsense"), Prefs::default());
         let l = crate::map::draw::Layout::new(size.0 as f32, size.1 as f32);
         let at = |b| {
             let r = l.buttons().into_iter().find(|(x, _)| *x == b).unwrap().1;
-            Touch { id: 3, x: r[0] + r[2] / 2.0, y: r[1] + r[3] / 2.0 }
+            Touch {
+                id: 3,
+                x: r[0] + r[2] / 2.0,
+                y: r[1] + r[3] / 2.0,
+            }
         };
         // A first start: the defaults (the map in races, the pad in menus).
         let mut o = OnScreen::new(Options::default());
         o.set_map_store(dir.clone());
         o.companion_size(Some(size));
-        assert_eq!((o.map.view, o.map.style), (map::View::Course, MapStyle::Outline));
+        assert_eq!(
+            (o.map.view, o.map.style),
+            (map::View::Course, MapStyle::Outline)
+        );
         assert_eq!(o.mode, CompanionMode::Auto);
-        assert!(!dir.join(PREFS_FILE).exists(), "nothing kept before a choice");
+        assert!(
+            !dir.join(PREFS_FILE).exists(),
+            "nothing kept before a choice"
+        );
         // The choices: the view, the style, then the controller.
         race_on(&mut o);
-        for b in [crate::map::Button::View, crate::map::Button::Style, crate::map::Button::Pad] {
+        for b in [
+            crate::map::Button::View,
+            crate::map::Button::Style,
+            crate::map::Button::Pad,
+        ] {
             o.companion_touches(&[at(b)]);
             o.companion_touches(&[]);
         }
@@ -919,7 +938,10 @@ nonsense"), Prefs::default());
         // The next start has them back.
         let mut n = OnScreen::new(Options::default());
         n.set_map_store(dir.clone());
-        assert_eq!((n.map.view, n.map.style), (map::View::Follow, MapStyle::Pixel));
+        assert_eq!(
+            (n.map.view, n.map.style),
+            (map::View::Follow, MapStyle::Pixel)
+        );
         assert_eq!(n.mode, CompanionMode::Pad);
         // Back to the map: kept too (the map in races again).
         n.companion_size(Some(size));
@@ -928,9 +950,15 @@ nonsense"), Prefs::default());
         let mut m = OnScreen::new(Options::default());
         m.set_map_store(dir.clone());
         assert_eq!(m.mode, CompanionMode::Auto);
-        assert_eq!((m.map.view, m.map.style), (map::View::Follow, MapStyle::Pixel));
+        assert_eq!(
+            (m.map.view, m.map.style),
+            (map::View::Follow, MapStyle::Pixel)
+        );
         // A setting that fixes the screen wins over the remembered pad.
-        let mut c = OnScreen::new(Options { companion: CompanionShows::MapOnly, ..Options::default() });
+        let mut c = OnScreen::new(Options {
+            companion: CompanionShows::MapOnly,
+            ..Options::default()
+        });
         c.set_map_store(dir.clone());
         assert_eq!(c.mode, CompanionMode::MapOnly);
         let _ = std::fs::remove_dir_all(&dir);

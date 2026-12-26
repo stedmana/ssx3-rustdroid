@@ -22,6 +22,10 @@ use std::path::{Path, PathBuf};
 /// The disc image's file name (as the engine expects it in the data root).
 pub const ISO_NAME: &str = "SSX 3 (USA).iso";
 
+/// The disc packed by the launcher (`ssx3_core::pack`: the image without its
+/// padding), in the data root.
+pub const PACK_NAME: &str = "SSX 3 (USA).pak";
+
 /// Development fallbacks, after the data root: where the headless runner's
 /// scripts (`scripts/run-headless-device.sh`) push the image. Apps can read
 /// world-readable files there on emulators and some debug setups; copying the

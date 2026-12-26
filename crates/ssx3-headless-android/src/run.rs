@@ -247,22 +247,6 @@ pub fn run(opts: Options) {
     {
         eprintln!("{s}");
     }
-    if let Some(h) = ssx3_ps2::m!(c).sched.host_clock {
-        let wall = started.elapsed().as_secs_f64();
-        let app = 0x004c_9428u32;
-        let (ticks, updates) = (c.bus.ram_u32(app + 0x18), c.bus.ram_u32(app + 0x1c));
-        let vblanks = ssx3_ps2::m!(c).sched.frames;
-        eprintln!(
-            "[host clock] wall {wall:.1}s, emulated {:.1}s, vblanks {} ({:.1}/s), skipped {:.1}s in {} jumps; App vsync ticks {} updates {}",
-            c.cycles as f64 / ssx3_ps2::machine::EE_CLOCK as f64,
-            vblanks,
-            vblanks as f64 / wall,
-            h.skipped as f64 / ssx3_ps2::machine::EE_CLOCK as f64,
-            h.jumps,
-            ticks,
-            updates
-        );
-    }
     if let Some(spec) = ssx3_core::config::var("SSX3_PEEK") {
         peek(c, &spec);
     }

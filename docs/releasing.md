@@ -1,0 +1,16 @@
+# Releasing
+
+The version number is `version` under `[workspace.package]` in the top
+[`Cargo.toml`](../Cargo.toml). The app shows it under **About and credits**.
+
+1. Set the new version there, then run `cargo check` so `Cargo.lock` follows.
+2. Commit, push to `main`, and wait for CI to pass.
+3. Tag that commit: `git tag v<version>` and `git push origin v<version>`.
+4. Build from the tagged commit: `scripts/build-apk.sh`. The APK in `dist/`
+   is named after the version and signed with the release key in
+   `~/.ssx3-rustdroid/`. Every release must use the same key, or people cannot
+   update without uninstalling.
+5. Publish: `gh release create v<version> dist/ssx3-rustdroid-<version>-arm64-v8a.apk`.
+
+Frame generation is in the APK only if `libbloodframe.so` was built first
+([`scripts/build-bloodframe.sh`](../scripts/build-bloodframe.sh), Linux or WSL).

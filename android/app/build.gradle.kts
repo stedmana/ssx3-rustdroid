@@ -18,9 +18,10 @@ plugins {
     alias(libs.plugins.androidApplication)
 }
 
-// The version comes from git: versionCode = number of commits, versionName =
-// `git describe` of the last v* tag (or 0.1.0-g<commit> before the first one).
-// Outside a git checkout: 1 / 0.1.0.
+// The version number is set in one place: `version` under [workspace.package]
+// in the top Cargo.toml. A build of the commit tagged v<version> is named just
+// that; any other commit gets <version>-g<commit>. versionCode = number of
+// commits (1 outside a git checkout). Releasing: docs/releasing.md.
 fun git(vararg args: String): String? = try {
     providers.exec {
         commandLine("git", *args)
@@ -32,15 +33,15 @@ fun git(vararg args: String): String? = try {
 }
 
 val gitCommits = git("rev-list", "--count", "HEAD")?.toIntOrNull()
-val gitDescribe = git("describe", "--tags", "--match", "v[0-9]*", "--always")
-val appVersionName = when {
-    gitDescribe == null -> "0.1.0"
-    gitDescribe.startsWith("v") -> gitDescribe.removePrefix("v")
-    else -> "0.1.0-g$gitDescribe"
-}
+val baseVersion = rootDir.resolve("../Cargo.toml").readLines()
+    .dropWhile { it.trim() != "[workspace.package]" }
+    .firstNotNullOfOrNull { Regex("""^version\s*=\s*"([^"]+)"""").find(it)?.groupValues?.get(1) }
+    ?: error("no [workspace.package] version in Cargo.toml")
+val gitCommit = git("rev-parse", "--short", "HEAD")
+val tagged = git("tag", "--points-at", "HEAD")?.lines()?.contains("v$baseVersion") == true
+val appVersionName = if (gitCommit == null || tagged) baseVersion else "$baseVersion-g$gitCommit"
 
-// Release signing: a key of your own (never a shared one: every APK of this
-// app is a personal build). The file holds storeFile (relative to the file),
+// Release signing: a key of your own. The file holds storeFile (relative to the file),
 // storePassword, keyAlias and keyPassword.
 val signingFile: File = ((findProperty("ssx3.signing") as String?)
     ?: System.getenv("SSX3_SIGNING_PROPERTIES")
@@ -97,7 +98,6 @@ android {
             // weight is the native library.
             isMinifyEnabled = false
             isShrinkResources = false
-            // Personal sideload only (never publish an APK of this app).
             // Without a personal key the debug key signs it, as before.
             signingConfig = if (signingProps != null) {
                 signingConfigs.getByName("personal")

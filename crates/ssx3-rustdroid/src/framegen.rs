@@ -110,7 +110,8 @@ type CreateContext = unsafe extern "C" fn(
     *mut c_char,
     usize,
 ) -> c_int;
-type Present = unsafe extern "C" fn(c_int, c_int, u32, *mut PresentOut, *mut c_char, usize) -> c_int;
+type Present =
+    unsafe extern "C" fn(c_int, c_int, u32, *mut PresentOut, *mut c_char, usize) -> c_int;
 type Wait = unsafe extern "C" fn(c_int, u64) -> c_int;
 type Destroy = unsafe extern "C" fn(c_int);
 type Shutdown = unsafe extern "C" fn();
@@ -141,7 +142,8 @@ fn dlerror() -> String {
 
 impl Api {
     fn load() -> Result<Api, String> {
-        let name = std::env::var("RUSTDROID_FRAMEGEN_LIB").unwrap_or_else(|_| "libbloodframe.so".into());
+        let name =
+            std::env::var("RUSTDROID_FRAMEGEN_LIB").unwrap_or_else(|_| "libbloodframe.so".into());
         let cname = CString::new(name.clone()).map_err(|e| e.to_string())?;
         // SAFETY: plain dlopen/dlsym; the symbols have the signatures of
         // bb_lsfg.h. The library stays loaded for the process.
@@ -202,7 +204,13 @@ unsafe impl Send for Shared {}
 impl Shared {
     /// A `w`x`h` RGBA8 buffer allocated with `ahb_usage` (what the library
     /// asked for); `input`: the game renders into it, else the game samples it.
-    fn new(ctx: &GpuContext, w: u32, h: u32, ahb_usage: u64, input: bool) -> Result<Shared, String> {
+    fn new(
+        ctx: &GpuContext,
+        w: u32,
+        h: u32,
+        ahb_usage: u64,
+        input: bool,
+    ) -> Result<Shared, String> {
         let (image, memory, ahb, dev, hal_tex) = {
             // SAFETY: Vulkan calls on the game's device, with objects made
             // here; failures free what was made.
@@ -214,7 +222,8 @@ impl Shared {
                 let dev = hal.raw_device().clone();
                 let inst = hal.shared_instance().raw_instance();
                 let phys = hal.raw_physical_device();
-                let ext = ash::android::external_memory_android_hardware_buffer::Device::new(inst, &dev);
+                let ext =
+                    ash::android::external_memory_android_hardware_buffer::Device::new(inst, &dev);
 
                 let desc = ndk_sys::AHardwareBuffer_Desc {
                     width: w,
@@ -237,7 +246,8 @@ impl Shared {
                     e
                 };
                 let mut fmt = vk::AndroidHardwareBufferFormatPropertiesANDROID::default();
-                let mut props = vk::AndroidHardwareBufferPropertiesANDROID::default().push_next(&mut fmt);
+                let mut props =
+                    vk::AndroidHardwareBufferPropertiesANDROID::default().push_next(&mut fmt);
                 ext.get_android_hardware_buffer_properties(ahb as *const c_void, &mut props)
                     .map_err(|e| release(format!("vkGetAndroidHardwareBufferProperties: {e}")))?;
                 let (size, type_bits) = (props.allocation_size, props.memory_type_bits);
@@ -248,8 +258,9 @@ impl Shared {
                     )));
                 }
 
-                let mut external = vk::ExternalMemoryImageCreateInfo::default()
-                    .handle_types(vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID);
+                let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(
+                    vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID,
+                );
                 let image = dev
                     .create_image(
                         &vk::ImageCreateInfo::default()
@@ -295,8 +306,8 @@ impl Shared {
                     return Err(release("no memory type for the shared buffer".into()));
                 };
                 let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
-                let mut import =
-                    vk::ImportAndroidHardwareBufferInfoANDROID::default().buffer(ahb as *mut c_void);
+                let mut import = vk::ImportAndroidHardwareBufferInfoANDROID::default()
+                    .buffer(ahb as *mut c_void);
                 let memory = match dev.allocate_memory(
                     &vk::MemoryAllocateInfo::default()
                         .push_next(&mut import)
@@ -341,6 +352,7 @@ impl Shared {
                     },
                     memory_flags: wgpu::hal::MemoryFlags::empty(),
                     view_formats: vec![],
+                    texture_binding_view_dimension: None,
                 };
                 let hal_tex = hal.texture_from_raw(
                     image,
@@ -369,14 +381,23 @@ impl Shared {
                 wgpu::TextureUsages::TEXTURE_BINDING
             },
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         // SAFETY: `hal_tex` was made on this device, respecting `desc`.
         let texture = unsafe {
-            ctx.device
-                .create_texture_from_hal::<Vulkan>(hal_tex, &desc, wgpu::TextureUses::UNINITIALIZED)
+            ctx.device.create_texture_from_hal::<Vulkan>(
+                hal_tex,
+                &desc,
+                wgpu::TextureUses::UNINITIALIZED,
+                true,
+            )
         };
         let view = texture.create_view(&Default::default());
-        Ok(Shared { _texture: texture, view, ahb })
+        Ok(Shared {
+            _texture: texture,
+            view,
+            ahb,
+        })
     }
 }
 
@@ -455,7 +476,10 @@ impl SyncFiles {
                 .as_hal::<Vulkan>()
                 .ok_or("the device is not a Vulkan device")?;
             let dev = hal.raw_device().clone();
-            let ext = ash::khr::external_semaphore_fd::Device::new(hal.shared_instance().raw_instance(), &dev);
+            let ext = ash::khr::external_semaphore_fd::Device::new(
+                hal.shared_instance().raw_instance(),
+                &dev,
+            );
             let mut made: Vec<vk::Semaphore> = Vec::new();
             let mut make = |export: bool| -> Result<vk::Semaphore, String> {
                 let mut e = vk::ExportSemaphoreCreateInfo::default()
@@ -464,7 +488,9 @@ impl SyncFiles {
                 if export {
                     info = info.push_next(&mut e);
                 }
-                let sem = dev.create_semaphore(&info, None).map_err(|e| format!("vkCreateSemaphore: {e}"))?;
+                let sem = dev
+                    .create_semaphore(&info, None)
+                    .map_err(|e| format!("vkCreateSemaphore: {e}"))?;
                 made.push(sem);
                 Ok(sem)
             };
@@ -605,7 +631,11 @@ impl FrameGen {
         // SAFETY: `cfg` and `model` live through the call; `err` has room.
         if unsafe { (api.init_v2)(&cfg, &mut info, err.as_mut_ptr(), err.len()) } != 0 {
             let e = text(&err);
-            return Err(if e.is_empty() { "the library could not start".into() } else { e });
+            return Err(if e.is_empty() {
+                "the library could not start".into()
+            } else {
+                e
+            });
         }
         let mut diag = [0 as c_char; 768];
         // SAFETY: the buffer has room.
@@ -631,7 +661,7 @@ impl FrameGen {
             layout: None,
             vertex: wgpu::VertexState {
                 module: &shader,
-                entry_point: Some("vs"),
+                entry_point: Some("vs_whole"),
                 buffers: &[],
                 compilation_options: Default::default(),
             },
@@ -655,7 +685,9 @@ impl FrameGen {
         });
         let mut sync_host = sync_host;
         if info.sync_fd_ok == 0 && !sync_host {
-            log::info!("frame generation: the library's device has no sync files: waiting on the CPU");
+            log::info!(
+                "frame generation: the library's device has no sync files: waiting on the CPU"
+            );
             sync_host = true;
         }
         let sync = if sync_host {
@@ -839,7 +871,7 @@ impl FrameGen {
             // The library reads the buffer on its own device: the copy (and
             // the frame it came from) must be done.
             dev.poll(wgpu::PollType::Wait {
-                submission_index: Some(index),
+                submission_index: index,
                 timeout: Some(Duration::from_secs(2)),
             })
             .map_err(|e| format!("waiting for the copy: {e}"))?;
@@ -855,7 +887,9 @@ impl FrameGen {
         let mut err = [0 as c_char; 512];
         // SAFETY: `c.id` is a live context; `out` and `err` have room; the
         // library takes over `input_fd`.
-        let r = unsafe { (self.api.present)(c.id, input_fd, count, &mut out, err.as_mut_ptr(), err.len()) };
+        let r = unsafe {
+            (self.api.present)(c.id, input_fd, count, &mut out, err.as_mut_ptr(), err.len())
+        };
         if r != 0 {
             return Err(format!("bb_lsfg_present: {}", text(&err)));
         }
@@ -899,7 +933,12 @@ impl FrameGen {
         }
         if host_wait {
             // The sync files, if any, are not used: it is done once wait returns.
-            for fd in out.out_ready_fd.iter().copied().chain([out.batch_complete_fd]) {
+            for fd in out
+                .out_ready_fd
+                .iter()
+                .copied()
+                .chain([out.batch_complete_fd])
+            {
                 if fd >= 0 {
                     // SAFETY: the library gave this fd to us.
                     unsafe { libc::close(fd) };

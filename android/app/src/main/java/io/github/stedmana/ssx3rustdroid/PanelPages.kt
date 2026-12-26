@@ -81,9 +81,9 @@ class HomePage(panel: SidePanel) : PanelPage(panel) {
     private fun discSummary(): String {
         val c = ctx
         val picked = Disc.load(c)
-        val copy = Disc.copyFile(c)?.takeIf { it.isFile }
+        val copy = Disc.stored(c)
         return when {
-            copy != null && picked?.mode != Disc.Mode.IN_PLACE -> "Copy in the app"
+            copy != null && picked?.mode != Disc.Mode.IN_PLACE -> "Stored in the app"
             picked != null -> "${picked.name} · in place"
             else -> "Found on this device"
         }
@@ -825,9 +825,11 @@ class DiscPage(panel: SidePanel) : PanelPage(panel) {
         val c = ctx
         val col = Ui.vbox(c)
         val picked = Disc.load(c)
-        val copy = Disc.copyFile(c)?.takeIf { it.isFile }
+        val copy = Disc.stored(c)
+        val packed = copy != null && copy == Disc.packFile(c)
         val text = when {
-            copy != null && picked?.mode != Disc.Mode.IN_PLACE -> "The copy in app storage (%.2f GB)".format(copy.length() / 1e9)
+            copy != null && picked?.mode != Disc.Mode.IN_PLACE ->
+                "The ${if (packed) "pack" else "copy"} in app storage (%.2f GB)".format(copy.length() / 1e9)
             picked != null -> "${picked.name} (%.2f GB), read in place from the file you picked.".format(picked.size / 1e9)
             else -> "A disc image found on this device (development copy)."
         }
@@ -839,6 +841,42 @@ class DiscPage(panel: SidePanel) : PanelPage(panel) {
                 12.5f, Ui.MUTE,
             ).apply { setPadding(0, Ui.dp(c, 14), 0, Ui.dp(c, 6)) },
         )
+        if (!packed || picked?.mode == Disc.Mode.IN_PLACE) {
+            col.addView(
+                Ui.button(c, "Pack the disc into the app…") {
+                    AlertDialog.Builder(c, R.style.Theme_Alert)
+                        .setTitle("Pack the disc into the app?")
+                        .setMessage("The game will close. A 2.5 GB copy without the disc's padding is made in app storage and played from then on.")
+                        .setPositiveButton("Pack") { _, _ ->
+                            // A pack already there: only switch to it.
+                            if (packed) {
+                                Disc.setMode(c, Disc.Mode.COPY)
+                                c.quitToLauncher(LauncherActivity.ACTION_RESTART)
+                            } else {
+                                c.quitToLauncher(LauncherActivity.ACTION_PACK)
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                },
+                Ui.lpTop(c, 4, -2),
+            )
+        }
+        Disc.original(c)?.let { d ->
+            col.addView(
+                Ui.button(c, "Delete the original ISO (frees %.2f GB)…".format(d.size / 1e9), Ui.Kind.DANGER) {
+                    // The launcher asks for confirmation and deletes.
+                    c.quitToLauncher(LauncherActivity.ACTION_DELETE_ORIGINAL)
+                },
+                Ui.lpTop(c, 4, -2),
+            )
+        }
+        Disc.leftoverDevIso(c)?.let { f ->
+            col.addView(
+                Ui.text(c, "The old ISO at ${f.path} was put there from a computer, so the app cannot delete it.", 12.5f, Ui.MUTE),
+                Ui.lpTop(c, 4),
+            )
+        }
         col.addView(
             Ui.button(c, "Change disc image…") {
                 AlertDialog.Builder(c, R.style.Theme_Alert)
@@ -876,8 +914,8 @@ class AboutPage(panel: SidePanel) : PanelPage(panel) {
                 addView(
                     Ui.text(
                         c,
-                        "The reason any of this exists. ssx3-decomp turns SSX 3 into a native Rust library: the statically " +
-                            "recompiled game, the renderer, the sound, and a front-end API made for ports like this one. " +
+                        "The reason any of this exists. ssx3-decomp turns SSX 3 into a native Rust library: the hand-ported " +
+                            "game, the renderer, the sound, and a front-end API made for ports like this one. " +
                             "Hundreds of commits of patient reverse engineering, done in the open. This app is a thin Android " +
                             "shell around his work. Go and star it, and say thank you.",
                         13.5f, Ui.TEXT,

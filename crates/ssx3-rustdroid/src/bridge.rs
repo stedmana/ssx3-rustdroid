@@ -236,3 +236,105 @@ fn validate_fd(fd: RawFd) -> String {
     );
     text
 }
+
+// --- Packing the disc into app storage (the launcher's process). ------------------------------
+
+/// The pack build's progress in permille (scanning, then writing), and its
+/// cancel flag.
+static PACK_PROGRESS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static PACK_CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// `NativeBridge.packDisc(fd, out)`: pack the disc image behind `fd`
+/// (borrowed) into the file `out` and check the result. Empty on success,
+/// else why it failed; `out` is then left for the caller to remove.
+#[no_mangle]
+pub extern "system" fn Java_io_github_stedmana_ssx3rustdroid_NativeBridge_packDisc<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    fd: jint,
+    out: JString<'local>,
+) -> JString<'local> {
+    crate::logging::init_once();
+    env.with_env(|env| {
+        let out = out.try_to_string(env)?;
+        let error = pack(fd, std::path::Path::new(&out))
+            .err()
+            .map_or_else(String::new, |e| e.to_string());
+        JString::from_str(env, error)
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `NativeBridge.packProgress()`: 0 to 1000.
+#[no_mangle]
+pub extern "system" fn Java_io_github_stedmana_ssx3rustdroid_NativeBridge_packProgress<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) -> jint {
+    PACK_PROGRESS.load(Ordering::Relaxed)
+}
+
+/// `NativeBridge.setPackCancel(cancel)`: stop a running pack build (false
+/// before starting one).
+#[no_mangle]
+pub extern "system" fn Java_io_github_stedmana_ssx3rustdroid_NativeBridge_setPackCancel<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    cancel: jboolean,
+) {
+    PACK_CANCEL.store(cancel, Ordering::Relaxed);
+}
+
+/// The pack read back, for the same check as an imported image.
+struct PackReader(ssx3_engine::ssx3_core::pack::Pack);
+
+impl crate::iso9660::ReadAt for PackReader {
+    fn len(&self) -> u64 {
+        ssx3_engine::ssx3_core::iso::Source::len(&self.0)
+    }
+    fn read_at(&mut self, off: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        ssx3_engine::ssx3_core::iso::Source::read_at(&mut self.0, off, buf)
+    }
+}
+
+fn pack(fd: RawFd, out: &std::path::Path) -> std::io::Result<()> {
+    use ssx3_engine::ssx3_core::pack::{BuildOptions, BuildPhase, Pack};
+    if fd < 0 {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    // SAFETY: the caller keeps `fd` open for the duration of this call.
+    let file = File::from(unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?);
+    let mut source = SharedImage::open_raw(file)?.reader();
+    PACK_PROGRESS.store(0, Ordering::Relaxed);
+    let t = std::time::Instant::now();
+    let progress = |phase, done: u64, total: u64| {
+        let half = (done * 500 / total.max(1)) as i32;
+        let base = if phase == BuildPhase::Write { 500 } else { 0 };
+        PACK_PROGRESS.store(base + half, Ordering::Relaxed);
+    };
+    let cancel = || PACK_CANCEL.load(Ordering::Relaxed);
+    let mut file = File::create(out)?;
+    let report = Pack::build(
+        &mut source,
+        &mut file,
+        &BuildOptions {
+            progress: Some(&progress),
+            should_cancel: Some(&cancel),
+        },
+    )?;
+    file.sync_all()?;
+    let check = crate::iso9660::validate(&mut PackReader(Pack::open_at(out, 0)?));
+    if !check.ok() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            check.message(),
+        ));
+    }
+    log::info!(
+        "packed the disc in {:.0} s: {} of {} bytes kept",
+        t.elapsed().as_secs_f64(),
+        report.kept_bytes,
+        u64::from(report.sectors) * 2048
+    );
+    Ok(())
+}

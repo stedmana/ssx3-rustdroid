@@ -6,10 +6,10 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 
 /**
@@ -21,8 +21,9 @@ import java.io.IOException
  *   URI. At each start `SsxActivity` opens it, detaches the descriptor and
  *   hands it to Rust (`NativeBridge.setDiscFd`), which reads the disc with
  *   positioned reads. Nothing is copied; no storage permission is needed.
- * - **Copied**: [DiscCopier] copies the image into the app's external files
- *   folder as `SSX 3 (USA).iso`, where the game finds it by itself (as an
+ * - **Packed**: [DiscCopier] writes the image without its padding into the
+ *   app's external files folder as `SSX 3 (USA).pak`. A plain copy,
+ *   `SSX 3 (USA).iso`, is also found there by the game itself (as an
  *   `adb push`ed image). For providers that cannot seek (some cloud or
  *   network providers), or to stop depending on the original file.
  *
@@ -79,11 +80,39 @@ object Disc {
         load(context)?.let { save(context, it.copy(mode = mode)) }
     }
 
+    /**
+     * The picked file, when the game plays from the pack and no longer needs
+     * it: what "Delete the original ISO" removes.
+     */
+    fun original(context: Context): Picked? {
+        if (packFile(context)?.isFile != true) return null
+        return load(context)?.takeIf { it.mode == Mode.COPY && usable(context, it.uri) }
+    }
+
+    /** A development copy left behind after packing: pushed with adb, so the app cannot delete it. */
+    fun leftoverDevIso(context: Context): File? {
+        if (packFile(context)?.isFile != true) return null
+        return LauncherActivity.DEV_ISOS.map(::File).firstOrNull { it.canRead() }
+    }
+
+    /**
+     * Delete the document [uri]. Throws SecurityException without a write
+     * grant; false when the provider does not delete.
+     */
+    fun delete(context: Context, uri: Uri): Boolean = try {
+        DocumentsContract.deleteDocument(context.contentResolver, uri)
+    } catch (e: SecurityException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "delete $uri", e)
+        false
+    }
+
     /** Forget the picked image and give its grant back. */
     fun forget(context: Context) {
         load(context)?.let { d ->
-            runCatching {
-                context.contentResolver.releasePersistableUriPermission(d.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            for (flag in listOf(Intent.FLAG_GRANT_READ_URI_PERMISSION, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
+                runCatching { context.contentResolver.releasePersistableUriPermission(d.uri, flag) }
             }
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
@@ -102,9 +131,13 @@ object Disc {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
         }.getOrDefault(false)
 
-    /** Keep read access to [uri] across restarts (ACTION_OPEN_DOCUMENT results). */
+    /**
+     * Keep access to [uri] across restarts (ACTION_OPEN_DOCUMENT results):
+     * read, and write where given, which only deleting it after packing uses.
+     */
     fun takeGrant(context: Context, uri: Uri): Boolean = runCatching {
         context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
         true
     }.getOrElse {
         Log.w(TAG, "no persistable grant for $uri: $it")
@@ -113,6 +146,13 @@ object Disc {
 
     /** The copy in app storage (also where `scripts/push-iso.sh` puts it). */
     fun copyFile(context: Context): File? = context.getExternalFilesDir(null)?.let { File(it, LauncherActivity.ISO_NAME) }
+
+    /** The packed disc in app storage (what [DiscCopier] writes). */
+    fun packFile(context: Context): File? = context.getExternalFilesDir(null)?.let { File(it, LauncherActivity.PACK_NAME) }
+
+    /** The disc in app storage: the pack, else a plain copy. */
+    fun stored(context: Context): File? =
+        packFile(context)?.takeIf { it.isFile } ?: copyFile(context)?.takeIf { it.isFile }
 
     /** The display name and size of a document. */
     fun describe(context: Context, uri: Uri): Pair<String, Long> {
@@ -164,18 +204,21 @@ object Disc {
 }
 
 /**
- * Copies the picked image into app storage (`files/SSX 3 (USA).iso`) on a
- * background thread, with progress, a free-space check and cancel.
+ * Packs a disc image into app storage (`files/SSX 3 (USA).pak`,
+ * [NativeBridge.packDisc]) on a background thread, with progress, a
+ * free-space check and cancel.
  *
- * The copy goes to `SSX 3 (USA).iso.partial`, is synced, checked again (the
- * same check as the import) and only then renamed: an interrupted copy never
- * looks like an image. [CopyService] keeps the process in the foreground
- * while it runs, so leaving the launcher does not stop it.
+ * The pack goes to `SSX 3 (USA).pak.partial`, is checked and only then
+ * renamed: an interrupted build never looks like a disc. A plain ISO copy in
+ * app storage is removed once the pack replaces it (never the file the user
+ * picked). [CopyService] keeps the process in the foreground while it runs, so
+ * leaving the launcher does not stop it.
  */
 object DiscCopier {
     sealed interface State {
         data object Idle : State
-        data class Running(val done: Long, val total: Long) : State
+        /** [permille]: 0 to 1000. */
+        data class Running(val permille: Int) : State
         data class Finished(val ok: Boolean, val message: String) : State
     }
 
@@ -195,7 +238,10 @@ object DiscCopier {
 
     val running get() = state is State.Running
 
+    @Synchronized
     private fun publish(s: State) {
+        // A late progress tick must not replace the result.
+        if (s is State.Running && s.permille > 0 && state !is State.Running) return
         state = s
         main.post { listeners.toList().forEach { it(s) } }
     }
@@ -203,82 +249,61 @@ object DiscCopier {
     /** Remove a `.partial` left by a copy that was killed. */
     fun cleanUp(context: Context) {
         if (running) return
-        Disc.copyFile(context)?.let { File(it.path + ".partial").delete() }
+        listOfNotNull(Disc.copyFile(context), Disc.packFile(context)).forEach { File(it.path + ".partial").delete() }
     }
 
-    /** Start copying [uri] ([size] bytes, or -1 if unknown); false with a reason when it cannot start. */
+    /** Start packing [uri] ([size] bytes, or -1 if unknown); false with a reason when it cannot start. */
     fun start(context: Context, uri: Uri, size: Long): String? {
-        if (running) return "A copy is already running."
-        val dest = Disc.copyFile(context) ?: return "No app storage folder is available."
+        if (running) return "The disc is already being packed."
+        val dest = Disc.packFile(context) ?: return "No app storage folder is available."
         dest.parentFile?.mkdirs()
         val free = dest.parentFile?.usableSpace ?: 0L
         val have = if (dest.isFile) dest.length() else 0L
-        if (size > 0 && free + have < size + MARGIN) {
-            return "Not enough free space: the copy needs %.2f GB, %.2f GB is free.".format(
-                (size + MARGIN) / 1e9, (free + have) / 1e9,
-            )
+        // The pack is smaller than the image by its padding (about 0.5 GB).
+        val need = size * 85 / 100 + MARGIN
+        if (size > 0 && free + have < need) {
+            return "Not enough free space: packing needs %.2f GB, %.2f GB is free.".format(need / 1e9, (free + have) / 1e9)
         }
         cancelled = false
+        NativeBridge.setPackCancel(false)
         val app = context.applicationContext
-        publish(State.Running(0, size))
-        thread = Thread({ run(app, uri, size, dest) }, "disc-copy").apply { start() }
+        publish(State.Running(0))
+        thread = Thread({ run(app, uri, dest) }, "disc-pack").apply { start() }
         CopyService.start(app)
         return null
     }
 
-    fun cancel() { cancelled = true }
-
-    private fun run(context: Context, uri: Uri, size: Long, dest: File) {
-        val partial = File(dest.path + ".partial")
-        val result = try {
-            val total = copy(context, uri, size, partial)
-            val check = Disc.check(partial)
-            if (!check.ok) {
-                partial.delete()
-                State.Finished(false, "The copy failed the check: ${check.message}")
-            } else {
-                if (dest.exists() && !dest.delete()) throw IOException("cannot replace ${dest.path}")
-                if (!partial.renameTo(dest)) throw IOException("cannot rename the copy")
-                Disc.setMode(context, Disc.Mode.COPY)
-                State.Finished(true, "Copied into app storage (%.2f GB): verified.".format(total / 1e9))
-            }
-        } catch (e: CancelledException) {
-            partial.delete()
-            State.Finished(false, "Copy cancelled.")
-        } catch (e: Exception) {
-            Log.w(Disc.TAG, "copy", e)
-            partial.delete()
-            State.Finished(false, "The copy failed: ${e.message}")
-        }
-        publish(result)
+    fun cancel() {
+        cancelled = true
+        NativeBridge.setPackCancel(true)
     }
 
-    private class CancelledException : Exception()
-
-    private fun copy(context: Context, uri: Uri, size: Long, partial: File): Long {
-        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open the image")
-        var done = 0L
-        input.use { inp ->
-            FileOutputStream(partial).use { out ->
-                val buf = ByteArray(4 shl 20)
-                var last = 0L
-                while (true) {
-                    if (cancelled) throw CancelledException()
-                    val n = inp.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    done += n
-                    val now = System.nanoTime()
-                    if (now - last > 200_000_000L) {
-                        last = now
-                        publish(State.Running(done, size))
-                    }
-                }
-                out.flush()
-                out.fd.sync()
+    private fun run(context: Context, uri: Uri, dest: File) {
+        val partial = File(dest.path + ".partial")
+        val progress = object : Runnable {
+            override fun run() {
+                if (!running) return
+                publish(State.Running(NativeBridge.packProgress()))
+                main.postDelayed(this, 250)
             }
         }
-        if (size > 0 && done != size) throw IOException("copied $done of $size bytes")
-        return done
+        main.postDelayed(progress, 250)
+        val result = try {
+            val error = context.contentResolver.openFileDescriptor(uri, "r")?.use {
+                NativeBridge.packDisc(it.fd, partial.path)
+            } ?: throw IOException("cannot open the image")
+            if (error.isNotEmpty()) throw IOException(error)
+            if (dest.exists() && !dest.delete()) throw IOException("cannot replace ${dest.path}")
+            if (!partial.renameTo(dest)) throw IOException("cannot rename the pack")
+            Disc.copyFile(context)?.delete()
+            Disc.setMode(context, Disc.Mode.COPY)
+            State.Finished(true, "Packed into app storage (%.2f GB): verified.".format(dest.length() / 1e9))
+        } catch (e: Exception) {
+            Log.w(Disc.TAG, "pack", e)
+            partial.delete()
+            State.Finished(false, if (cancelled) "Packing cancelled." else "Packing failed: ${e.message}")
+        }
+        main.removeCallbacks(progress)
+        publish(result)
     }
 }

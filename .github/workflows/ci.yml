@@ -1,12 +1,7 @@
 name: CI
 
-# No disc here, ever: the game's code is translated from each user's own disc
-# (ssx3/tools/setup.py) and never enters CI. Like ssx3-decomp's own CI, the
-# Rust jobs build against a skeleton of the generated code
-# (ssx3/tools/ee_skeleton.py: function names only, bodies panic) and empty
-# stubs (setup.py --stubs-only), which is enough to type-check, lint and unit
-# test the front end. No APK is published: an APK of this app is a personal
-# build (README.md).
+# No disc here, ever: the app is built without one (each player picks their
+# own disc image in the app).
 
 on:
   push:
@@ -62,21 +57,12 @@ jobs:
       - name: System libraries (ALSA, udev)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-          components: rustfmt, clippy
+      - run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Engine patches (patches/)
         run: scripts/apply-patches.sh
-
-      # The generated EE code is the game's code translated, so it is not in
-      # any repository: build against its names only (as upstream CI does).
-      - name: Skeleton of the generated code
-        working-directory: ssx3
-        run: python3 tools/ee_skeleton.py write && python3 tools/setup.py --stubs-only
 
       - name: Format
         run: cargo fmt --check -p ssx3-rustdroid -p ssx3-headless-android -p ssx3-racemap

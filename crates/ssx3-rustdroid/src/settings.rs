@@ -493,32 +493,61 @@ mod tests {
         let fr = |text: &str, max: Option<f32>| {
             let mut s = Settings::from_text(text);
             let r = frame_rate(&mut s, max);
-            (r.requested, r.display, r.tick, r.framegen, s.get("SSX3_TICK_HZ"))
+            (
+                r.requested,
+                r.display,
+                r.tick,
+                r.framegen,
+                s.get("SSX3_TICK_HZ"),
+            )
         };
         // On a 120 Hz screen: 120 shown, the game at 60, one generated frame.
         assert_eq!(
-            fr("RUSTDROID_FRAMEGEN=mako
-", Some(120.0)),
+            fr(
+                "RUSTDROID_FRAMEGEN=mako
+",
+                Some(120.0)
+            ),
             (120, 120, 60, 2, None)
         );
-        assert_eq!(fr("RUSTDROID_FRAMEGEN=mako
-", None).3, 2);
+        assert_eq!(
+            fr(
+                "RUSTDROID_FRAMEGEN=mako
+",
+                None
+            )
+            .3,
+            2
+        );
         // A screen that stays at 60: no frame generation, the game as ever.
         assert_eq!(
-            fr("RUSTDROID_FRAMEGEN=mako
-", Some(60.0)),
+            fr(
+                "RUSTDROID_FRAMEGEN=mako
+",
+                Some(60.0)
+            ),
             (120, 60, 60, 1, None)
         );
         // Off, or something else: nothing changes.
-        assert_eq!(fr("RUSTDROID_FRAMEGEN=off
-", Some(120.0)), (60, 60, 60, 1, None));
+        assert_eq!(
+            fr(
+                "RUSTDROID_FRAMEGEN=off
+",
+                Some(120.0)
+            ),
+            (60, 60, 60, 1, None)
+        );
         assert_eq!(fr("", Some(120.0)).3, 1);
         // The 120 fps game (tick 120) is its own thing: no frame generation
         // on top of it needs 240 Hz.
         assert_eq!(
-            fr("RUSTDROID_FRAMEGEN=mako
+            fr(
+                "RUSTDROID_FRAMEGEN=mako
 RUSTDROID_FRAME_RATE=120
-", Some(120.0)).3,
+",
+                Some(120.0)
+            )
+            .3,
             2
         );
     }
