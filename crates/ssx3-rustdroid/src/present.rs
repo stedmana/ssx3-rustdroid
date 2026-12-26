@@ -125,7 +125,7 @@ enum Fg {
     /// Asked for; started with the first game frame (the library takes a
     /// moment to start).
     Pending(FgConfig),
-    On(FrameGen),
+    On(Box<FrameGen>),
 }
 
 /// What [`Presenter::enable_framegen`] asks for.
@@ -461,7 +461,7 @@ impl Presenter {
                     c.performance,
                     c.sync_host,
                 ) {
-                    Ok(f) => Fg::On(f),
+                    Ok(f) => Fg::On(Box::new(f)),
                     Err(e) => {
                         log::error!("frame generation is off: {e}");
                         Fg::Off
