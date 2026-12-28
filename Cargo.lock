@@ -1780,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "ssx3-headless-android"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mimalloc",
  "ssx3-engine",
@@ -1844,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "ssx3-racemap"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "ssx3-render"
@@ -1856,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "ssx3-rustdroid"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "android-activity",
  "android_logger",
