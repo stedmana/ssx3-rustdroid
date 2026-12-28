@@ -1,0 +1,30 @@
+{
+  "$schema": "https://recompa.app/schema/recompa.json",
+  "format": 1,
+  "name": "SSX 3 Rustdroid",
+  "game": "SSX 3",
+  "original_platform": "ps2",
+  "type": "decomp",
+  "upstream": "https://github.com/andersfischernielsen/ssx3-decomp",
+  "license": "MIT",
+  "description": "SSX 3 running natively on Android, from a hand-written Rust decompilation. Needs your own SSX 3 (USA) PlayStation 2 disc image.",
+  "genres": ["sports", "racing"],
+  "dual_screen": true,
+  "asset_pattern": "(?i)\\.apk$",
+  "assets": [
+    {
+      "id": "iso",
+      "label": "SSX 3 (USA) disc image (PS2)",
+      "accepted": [
+        {
+          "sha1": "667c9b2bbfef45ca3f89a55aab296701916120f6",
+          "label": "USA, SLUS-20772 (original and Greatest Hits)",
+          "format": "iso"
+        }
+      ],
+      "zip_ok": false,
+      "delivery": { "mode": "in_app_picker" },
+      "instructions_md": "In the app, tap **Choose disc image…** and pick your `.iso`."
+    }
+  ]
+}
